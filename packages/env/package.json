@@ -7,6 +7,10 @@
     "./server": "./src/server.ts",
     "./web": "./src/web.ts"
   },
+  "scripts": {
+    "test": "vitest run --coverage",
+    "test:watch": "vitest"
+  },
   "dependencies": {
     "@t3-oss/env-core": "^0.13.1",
     "@t3-oss/env-nuxt": "^0.13.1",
@@ -16,6 +20,8 @@
   "devDependencies": {
     "@trespass/config": "workspace:*",
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "catalog:",
+    "vitest": "^3.2.4"
   }
 }

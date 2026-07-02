@@ -23,5 +23,12 @@ export default defineConfig({
       SECRET_ENCRYPTION_KEY: "a".repeat(64),
       NODE_ENV: "test",
     },
+    coverage: {
+      provider: "v8",
+      include: ["../apps/server/src/**"],
+      reporter: ["text", "html", "json-summary"],
+      // Thresholds intentionally low/absent here — the server only reaches
+      // 100% in Phase 4. They ratchet up phase by phase.
+    },
   },
 });
