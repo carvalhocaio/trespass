@@ -1,0 +1,334 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDbMock, type DbMock } from "../helpers/db-mock";
+import { TEST_ENV } from "../helpers/env-mock";
+
+const MOCK_USER = { id: "user-1", email: "test@example.com", name: "Test" };
+const MOCK_SESSION = { id: "session-1", userId: "user-1" };
+
+const JSON_HEADERS = { "content-type": "application/json" };
+const THIRTY_ONE_MINUTES_MS = 31 * 60 * 1000;
+
+vi.mock("@trespass/auth", () => ({
+  auth: {
+    handler: vi.fn(),
+    api: {
+      getSession: vi.fn().mockResolvedValue({
+        user: MOCK_USER,
+        session: MOCK_SESSION,
+      }),
+    },
+  },
+}));
+
+vi.mock("@trespass/env/server", () => ({ env: TEST_ENV }));
+
+const cryptoSpies = vi.hoisted(() => ({
+  encrypt: vi.fn((value: string) => `enc(${value})`),
+  decrypt: vi.fn((value: string) => `dec(${value})`),
+}));
+
+vi.mock("@trespass/crypto", () => ({
+  createCrypto: vi.fn(() => ({
+    encrypt: cryptoSpies.encrypt,
+    decrypt: cryptoSpies.decrypt,
+  })),
+}));
+
+const scannerSpies = vi.hoisted(() => ({ runScan: vi.fn() }));
+
+vi.mock("@server/services/scanner/index", () => ({
+  runScan: scannerSpies.runScan,
+}));
+
+const dbHolder = vi.hoisted(() => ({
+  db: undefined as DbMock | undefined,
+}));
+
+vi.mock("@trespass/db", () => ({
+  createDb: vi.fn(() => dbHolder.db),
+}));
+
+const flushMacrotask = () =>
+  new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+
+describe("functional: /api/scans", () => {
+  let app: Awaited<ReturnType<typeof import("@server/index").createApp>>;
+
+  beforeAll(async () => {
+    const { createApp } = await import("@server/index");
+    app = createApp();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    scannerSpies.runScan.mockReset();
+    scannerSpies.runScan.mockResolvedValue(undefined);
+    dbHolder.db = createDbMock();
+  });
+
+  it("GET /:id returns 404 when the scan is not found", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/scans/scan-1");
+
+    expect(res.status).toBe(404);
+  });
+
+  it("GET /:id returns the scan with its findings", async () => {
+    const scanRow = { id: "scan-1", status: "done", startedAt: null };
+    const findingRow = { id: "f-1", scanId: "scan-1", severity: "high" };
+    dbHolder.db = createDbMock({
+      selectResults: [[scanRow], [findingRow]],
+    });
+
+    const res = await app.request("/api/scans/scan-1");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      scan: scanRow,
+      findings: [findingRow],
+    });
+  });
+
+  it("GET /:id recovers a scan stuck running past the threshold", async () => {
+    const stuckStart = new Date(Date.now() - THIRTY_ONE_MINUTES_MS);
+    const scanRow = {
+      id: "scan-1",
+      status: "running",
+      startedAt: stuckStart,
+    };
+    dbHolder.db = createDbMock({ selectResults: [[scanRow], []] });
+
+    const res = await app.request("/api/scans/scan-1");
+
+    expect(res.status).toBe(200);
+    expect(dbHolder.db.update).toHaveBeenCalled();
+    const body = (await res.json()) as { scan: { status: string } };
+    expect(body.scan.status).toBe("error");
+  });
+
+  it("GET /:id leaves a recently started running scan untouched", async () => {
+    const scanRow = {
+      id: "scan-1",
+      status: "running",
+      startedAt: new Date(),
+    };
+    dbHolder.db = createDbMock({ selectResults: [[scanRow], []] });
+
+    const res = await app.request("/api/scans/scan-1");
+
+    expect(res.status).toBe(200);
+    expect(dbHolder.db.update).not.toHaveBeenCalled();
+    const body = (await res.json()) as { scan: { status: string } };
+    expect(body.scan.status).toBe("running");
+  });
+
+  it("DELETE /:id returns 404 when the scan is not found", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/scans/scan-1", { method: "DELETE" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("DELETE /:id returns 409 when the scan is already finished", async () => {
+    dbHolder.db = createDbMock({
+      selectResults: [[{ id: "scan-1", status: "done" }]],
+    });
+
+    const res = await app.request("/api/scans/scan-1", { method: "DELETE" });
+
+    expect(res.status).toBe(409);
+  });
+
+  it("DELETE /:id returns 409 when the cancel update loses a race", async () => {
+    dbHolder.db = createDbMock({
+      selectResults: [[{ id: "scan-1", status: "running" }]],
+      updateReturning: [],
+    });
+
+    const res = await app.request("/api/scans/scan-1", { method: "DELETE" });
+
+    expect(res.status).toBe(409);
+  });
+
+  it("DELETE /:id cancels a running scan and returns it", async () => {
+    const updated = { id: "scan-1", status: "cancelled" };
+    dbHolder.db = createDbMock({
+      selectResults: [[{ id: "scan-1", status: "running" }]],
+      updateReturning: [updated],
+    });
+
+    const res = await app.request("/api/scans/scan-1", { method: "DELETE" });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ scan: updated });
+  });
+
+  it("POST / returns 400 when repoId is missing", async () => {
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ includeLlm: true }),
+    });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("POST / returns 404 when the repo is not found", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("POST / returns 422 when the GitHub PAT is not configured", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [{ llmProvider: null }]],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(422);
+  });
+
+  it("POST / passes an LLM config when opted in with full secret", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = {
+      githubPatEnc: "enc(pat)",
+      llmApiKeyEnc: "enc(key)",
+      llmProvider: "openai",
+      llmModel: "gpt-4o",
+    };
+    const newScan = { id: "scan-new", status: "queued" };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [newScan],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1", includeLlm: true }),
+    });
+
+    expect(res.status).toBe(201);
+    await flushMacrotask();
+    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repoId: "repo-1",
+        userId: "user-1",
+        owner: "owner",
+        repoName: "repo",
+        defaultBranch: "main",
+        pat: "dec(enc(pat))",
+        llmConfig: {
+          provider: "openai",
+          apiKey: "dec(enc(key))",
+          model: "gpt-4o",
+        },
+      })
+    );
+  });
+
+  it("POST / passes a null LLM config when the LLM key is absent", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [{ id: "scan-new", status: "queued" }],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1", includeLlm: true }),
+    });
+
+    expect(res.status).toBe(201);
+    await flushMacrotask();
+    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+      expect.objectContaining({ llmConfig: null })
+    );
+  });
+
+  it("POST / passes a null LLM config when the user opts out", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = {
+      githubPatEnc: "enc(pat)",
+      llmApiKeyEnc: "enc(key)",
+      llmProvider: "openai",
+      llmModel: "gpt-4o",
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [{ id: "scan-new", status: "queued" }],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1", includeLlm: false }),
+    });
+
+    expect(res.status).toBe(201);
+    await flushMacrotask();
+    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+      expect.objectContaining({ llmConfig: null })
+    );
+  });
+
+  it("POST / responds 201 without awaiting the background scan", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
+    const newScan = { id: "scan-new", status: "queued" };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [newScan],
+    });
+    scannerSpies.runScan.mockReturnValue(new Promise<void>(() => undefined));
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ scan: newScan });
+    await flushMacrotask();
+    expect(scannerSpies.runScan).toHaveBeenCalled();
+  });
+});
