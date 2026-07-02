@@ -25,10 +25,26 @@ export default defineConfig({
     },
     coverage: {
       provider: "v8",
-      include: ["../apps/server/src/**"],
+      allowExternal: true,
+      include: ["**/apps/server/src/**"],
       reporter: ["text", "html", "json-summary"],
-      // Thresholds intentionally low/absent here — the server only reaches
-      // 100% in Phase 4. They ratchet up phase by phase.
+      thresholds: {
+        // Phase 4 target: services/scanner/index.ts is fully exercised.
+        // Statements/functions/lines are pinned at 100. Branches sit at 99
+        // (101/102): the single uncovered branch on line 59 —
+        // `path.split(".").pop()?.toLowerCase() ?? ""` — is unreachable
+        // because `String.prototype.split` never yields an empty array, so
+        // `.pop()` is never nullish. Closing it would require editing
+        // production, which is out of scope for a tests-only phase.
+        // The glob is matched against the file path relative to this config's
+        // directory, hence the leading `../`.
+        "../apps/server/src/services/scanner/index.ts": {
+          branches: 99,
+          functions: 100,
+          lines: 100,
+          statements: 100,
+        },
+      },
     },
   },
 });
