@@ -9,7 +9,10 @@
       "default": "./src/*.ts"
     }
   },
-  "scripts": {},
+  "scripts": {
+    "test": "vitest run --coverage",
+    "test:watch": "vitest"
+  },
   "dependencies": {
     "@trespass/db": "workspace:*",
     "@trespass/env": "workspace:*",
@@ -19,6 +22,8 @@
   },
   "devDependencies": {
     "@trespass/config": "workspace:*",
-    "typescript": "catalog:"
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "catalog:",
+    "vitest": "^3.2.4"
   }
 }

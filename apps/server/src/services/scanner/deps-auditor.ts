@@ -199,7 +199,12 @@ export async function auditDependencies(
   const findings: DepsVuln[] = [];
 
   for (const [key, vulns] of osvResults) {
-    const [pkgName, version] = key.split("@") as [string, string];
+    // Split on the LAST "@" — scoped npm packages (e.g. "@babel/core") have
+    // a leading "@" of their own, so a naive key.split("@") would return
+    // the wrong name/version pair for them.
+    const at = key.lastIndexOf("@");
+    const pkgName = key.slice(0, at);
+    const version = key.slice(at + 1);
     const ecosystem = ecosystemByName.get(pkgName) ?? "npm";
 
     for (const vuln of vulns) {

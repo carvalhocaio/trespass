@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { makeChain } from "../helpers/db-mock";
 import { TEST_ENV } from "../helpers/env-mock";
 
 const MOCK_USER = { id: "user-1", email: "test@example.com", name: "Test" };
@@ -18,23 +19,6 @@ vi.mock("@trespass/auth", () => ({
 }));
 
 vi.mock("@trespass/env/server", () => ({ env: TEST_ENV }));
-
-// Chainable DB mock: every builder method returns the same chain object.
-// The chain is a thenable — any chain resolves to [] when awaited,
-// regardless of which method was called last.
-function makeChain() {
-  const chain: Record<string, unknown> = {};
-  const self = () => chain;
-  chain.from = vi.fn(self);
-  chain.where = vi.fn(self);
-  chain.leftJoin = vi.fn(self);
-  chain.orderBy = vi.fn(self);
-  chain.limit = vi.fn(self);
-  const resolved = Promise.resolve([]);
-  // biome-ignore lint/suspicious/noThenProperty: intentional thenable so any chain is directly awaitable
-  chain.then = resolved.then.bind(resolved);
-  return chain;
-}
 
 vi.mock("@trespass/db", () => ({
   createDb: vi.fn(() => ({

@@ -23,5 +23,45 @@ export default defineConfig({
       SECRET_ENCRYPTION_KEY: "a".repeat(64),
       NODE_ENV: "test",
     },
+    coverage: {
+      provider: "v8",
+      allowExternal: true,
+      include: ["**/apps/server/src/**"],
+      reporter: ["text", "html", "json-summary"],
+      thresholds: {
+        // Phase 5 target: apps/server/src is fully exercised. Functions are
+        // 100% everywhere. Lines/statements/branches are pinned to the exact
+        // aggregate this suite currently achieves (verify with `pnpm test`
+        // before raising these — never lower them to make CI pass).
+        //
+        // Vitest's `perFile` + per-glob thresholds both still additionally
+        // enforce the *global* number on every matched file (see vitest's
+        // coverage docs), so per-file overrides can't carve out exceptions
+        // from a blanket 100% — hence a single aggregate floor instead. The
+        // handful of points below account for the entire shortfall from a
+        // literal 100%, and every one is a genuinely unreachable defensive
+        // branch, not a gap we chose not to close:
+        //   - routes/scans.ts:159 and routes/secrets.ts:50 —
+        //     `parsed.error.issues[0]?.message ?? "..."`: a failed Zod
+        //     safeParse always populates at least one issue.
+        //   - services/scanner/index.ts:59 —
+        //     `path.split(".").pop()?.toLowerCase() ?? ""`: `.split()` never
+        //     returns an empty array, so `.pop()` is never nullish.
+        //   - services/scanner/deps-auditor.ts:114,151,208 — regex capture
+        //     groups that are always populated on a successful match, an
+        //     array index always in bounds, and a map key always registered
+        //     by the same function before the lookup runs.
+        //   - services/scanner/llm-reviewer.ts:305 — array index always in
+        //     bounds given the loop's own condition.
+        //   - services/scanner/sast-patterns.ts:240-241 and
+        //     services/scanner/secrets-detector.ts:214-215 — a dedupe guard
+        //     that can't trigger because no two entries in either pattern
+        //     list share the same id/name.
+        lines: 99.76,
+        functions: 100,
+        statements: 99.76,
+        branches: 95.83,
+      },
+    },
   },
 });
