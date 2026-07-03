@@ -408,3 +408,75 @@ describe("reviewFileWithLlm — prompt-injection hardening", () => {
     expect(rawBody).not.toContain("<script>");
   });
 });
+
+describe("reviewFileWithLlm — defensive fallbacks", () => {
+  it("falls back to an empty object when OpenAI returns no choices", async () => {
+    stubFetch({ choices: [] });
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      "const x = 1;",
+      OPENAI_CONFIG
+    );
+
+    expect(result.error).toBeNull();
+    expect(result.findings).toEqual([]);
+  });
+
+  it("falls back to an empty object when Anthropic returns no text block", async () => {
+    stubFetch(anthropicPayload([{ type: "image" }]));
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      "const x = 1;",
+      ANTHROPIC_CONFIG
+    );
+
+    expect(result.error).toBeNull();
+    expect(result.findings).toEqual([]);
+  });
+
+  it("falls back to an empty object when Google returns no candidates", async () => {
+    stubFetch({ candidates: [] });
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      "const x = 1;",
+      GOOGLE_CONFIG
+    );
+
+    expect(result.error).toBeNull();
+    expect(result.findings).toEqual([]);
+  });
+
+  it("defaults a missing snippet to null", async () => {
+    const { snippet, ...findingWithoutSnippet } = RAW_FINDING;
+    stubFetch(
+      openaiPayload(JSON.stringify({ findings: [findingWithoutSnippet] }))
+    );
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      "const x = 1;",
+      OPENAI_CONFIG
+    );
+
+    expect(result.findings[0].snippet).toBeNull();
+  });
+
+  it("stringifies a non-Error rejection as the error message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue("network cable unplugged")
+    );
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      "const x = 1;",
+      OPENAI_CONFIG
+    );
+
+    expect(result.error).toBe("network cable unplugged");
+    expect(result.findings).toEqual([]);
+  });
+});

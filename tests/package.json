@@ -8,6 +8,7 @@
     "test:bench": "vitest bench"
   },
   "devDependencies": {
+    "@hono/node-server": "^1.14.4",
     "@trespass/crypto": "workspace:*",
     "@trespass/auth": "workspace:*",
     "@trespass/db": "workspace:*",
