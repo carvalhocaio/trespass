@@ -162,10 +162,10 @@ trespass/
 ## Tests
 
 ```bash
-pnpm test          # run all 117 tests across the suite
+pnpm test          # run all 283 tests across the suite
 ```
 
-Tests run automatically on every pull request and push to main via GitHub Actions. No database required — all external I/O is mocked.
+Tests run automatically on every pull request and push to main via GitHub Actions. No database required — all external I/O is mocked. Coverage is measured with v8 and enforced via minimum thresholds for both `apps/server` (`tests/`) and `apps/web`.
 
 ## Local PostgreSQL (Docker)
 
