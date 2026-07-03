@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-07-03
+
+### Added
+
+- Unexpected server errors and crashes are now reported to Sentry (error tracking only, no tracing), closing the remaining scope of #182. Sensitive data — auth headers, cookies, request bodies, and secret-shaped values in error messages — is stripped before anything is sent. Disabled by default; opt in by setting `SENTRY_DSN`. (#194)
+
 ## [1.16.0] - 2026-07-03
 
 ### Added

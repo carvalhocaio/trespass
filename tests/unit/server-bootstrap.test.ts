@@ -16,6 +16,15 @@ vi.mock("@server/lib/logger", () => ({
   logger: { error: loggerSpies.error, fatal: loggerSpies.fatal },
 }));
 
+const sentrySpies = vi.hoisted(() => ({
+  initSentry: vi.fn(),
+  captureException: vi.fn(),
+  captureMessage: vi.fn(),
+  flushSentry: vi.fn(() => Promise.resolve(true)),
+}));
+
+vi.mock("@server/lib/sentry", () => sentrySpies);
+
 const serveSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("@hono/node-server", () => ({ serve: serveSpy }));
@@ -47,6 +56,13 @@ describe("server bootstrap", () => {
     process.env = { ...originalEnv };
   });
 
+  it("initializes Sentry once at module load", async () => {
+    captureProcessOn();
+    await import("@server/index");
+
+    expect(sentrySpies.initSentry).toHaveBeenCalledTimes(1);
+  });
+
   it("registers an unhandledRejection handler that logs the reason", async () => {
     const { handlers } = captureProcessOn();
     await import("@server/index");
@@ -60,9 +76,23 @@ describe("server bootstrap", () => {
       { reason: "boom" },
       "unhandledRejection"
     );
+    expect(sentrySpies.captureMessage).toHaveBeenCalledWith("boom");
+    expect(sentrySpies.captureException).not.toHaveBeenCalled();
   });
 
-  it("registers an uncaughtException handler that logs fatally and exits", async () => {
+  it("captures an Error rejection reason as an exception", async () => {
+    const { handlers } = captureProcessOn();
+    await import("@server/index");
+
+    const handler = handlers.get("unhandledRejection");
+    const reason = new Error("rejected");
+    handler?.(reason);
+
+    expect(sentrySpies.captureException).toHaveBeenCalledWith(reason);
+    expect(sentrySpies.captureMessage).not.toHaveBeenCalled();
+  });
+
+  it("registers an uncaughtException handler that captures, flushes, and exits", async () => {
     const { handlers } = captureProcessOn();
     const exitSpy = vi
       .spyOn(process, "exit")
@@ -73,12 +103,14 @@ describe("server bootstrap", () => {
     expect(handler).toBeDefined();
 
     const err = new Error("fatal crash");
-    handler?.(err);
+    await handler?.(err);
 
     expect(loggerSpies.fatal).toHaveBeenCalledWith(
       { err },
       "uncaughtException"
     );
+    expect(sentrySpies.captureException).toHaveBeenCalledWith(err);
+    expect(sentrySpies.flushSentry).toHaveBeenCalledWith(2000);
     expect(exitSpy).toHaveBeenCalledWith(1);
 
     exitSpy.mockRestore();

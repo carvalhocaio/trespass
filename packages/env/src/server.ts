@@ -26,6 +26,8 @@ export const env = createEnv({
       .int()
       .positive()
       .default(30),
+    // Sentry DSN for error tracking. Optional: dev/test/CI run without it.
+    SENTRY_DSN: z.url().optional(),
   },
   runtimeEnv: process.env,
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,

@@ -18,6 +18,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
     "@trespass/env": "workspace:*",
     "dotenv": "catalog:",
     "drizzle-orm": "^0.45.1",
