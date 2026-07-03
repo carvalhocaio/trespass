@@ -9,6 +9,7 @@ import {
 } from "@trespass/github";
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { z } from "zod";
 
 import { auditDependencies } from "./deps-auditor";
 import type { LlmConfig } from "./llm-reviewer";
@@ -150,20 +151,32 @@ async function insertFinding(db: Db, row: FindingRow): Promise<void> {
   await db.insert(finding).values({ id: nanoid(), ...row });
 }
 
+const manifestSchema = z.object({
+  dependencies: z.record(z.string(), z.string()).optional(),
+  devDependencies: z.record(z.string(), z.string()).optional(),
+  install_requires: z.record(z.string(), z.string()).optional(),
+});
+
 function countManifestPackages(manifests: { content: string }[]): number {
   return manifests.reduce((acc, m) => {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(m.content) as Record<string, unknown>;
-      const deps = {
-        ...(parsed.dependencies as object | undefined),
-        ...(parsed.devDependencies as object | undefined),
-        // biome-ignore lint/complexity/useLiteralKeys: key contains underscore, bracket access required
-        ...(parsed["install_requires"] as object | undefined),
-      };
-      return acc + Object.keys(deps).length;
+      parsed = JSON.parse(m.content);
     } catch {
       return acc;
     }
+
+    const result = manifestSchema.safeParse(parsed);
+    if (!result.success) {
+      return acc;
+    }
+
+    const deps = {
+      ...result.data.dependencies,
+      ...result.data.devDependencies,
+      ...result.data.install_requires,
+    };
+    return acc + Object.keys(deps).length;
   }, 0);
 }
 
