@@ -9,6 +9,7 @@
   },
   "devDependencies": {
     "@hono/node-server": "^1.14.4",
+    "@sentry/node": "^10.63.0",
     "@trespass/crypto": "workspace:*",
     "@trespass/auth": "workspace:*",
     "@trespass/db": "workspace:*",

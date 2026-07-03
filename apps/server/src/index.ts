@@ -5,15 +5,27 @@ import { env } from "@trespass/env/server";
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { logger as honoLogger } from "hono/logger";
 
 import { logger } from "./lib/logger";
+import {
+  captureException,
+  captureMessage,
+  flushSentry,
+  initSentry,
+} from "./lib/sentry";
 import { requireAuth } from "./middleware/auth";
 import { issuesRoute } from "./routes/issues";
 import { reposRoute } from "./routes/repos";
 import { scansRoute } from "./routes/scans";
 import { secretsRoute } from "./routes/secrets";
 import type { AppEnv } from "./types";
+
+// Grace period for Sentry to flush buffered events before a crash exit.
+const SENTRY_FLUSH_TIMEOUT_MS = 2000;
+
+initSentry();
 
 export function createApp() {
   const app = new Hono();
@@ -56,15 +68,34 @@ export function createApp() {
     }
   });
 
+  // Safety net for genuinely unexpected bugs. Per-route mapping keeps
+  // HTTPException inside routes/; this only reports what slips through.
+  app.onError((err, c) => {
+    if (err instanceof HTTPException && err.status < 500) {
+      return err.getResponse();
+    }
+    logger.error({ err }, "unhandled error");
+    captureException(err);
+    return c.json({ error: "Internal Server Error" }, 500);
+  });
+
   return app;
 }
 
 process.on("unhandledRejection", (reason) => {
   logger.error({ reason }, "unhandledRejection");
+  if (reason instanceof Error) {
+    captureException(reason);
+  } else {
+    captureMessage(String(reason));
+  }
 });
 
-process.on("uncaughtException", (err) => {
+process.on("uncaughtException", async (err) => {
   logger.fatal({ err }, "uncaughtException");
+  captureException(err);
+  // Flush before exit — Sentry delivery is async and would otherwise be lost.
+  await flushSentry(SENTRY_FLUSH_TIMEOUT_MS);
   process.exit(1);
 });
 

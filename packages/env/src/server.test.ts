@@ -17,6 +17,7 @@ const MANAGED_KEYS = [
   "NODE_ENV",
   "LOG_LEVEL",
   "SCAN_STUCK_THRESHOLD_MINUTES",
+  "SENTRY_DSN",
   "SKIP_ENV_VALIDATION",
 ] as const;
 
@@ -121,6 +122,24 @@ describe("env/server", () => {
     await expect(
       loadServerEnv({ SCAN_STUCK_THRESHOLD_MINUTES: "0" })
     ).rejects.toThrow(INVALID_ENV_ERROR);
+  });
+
+  it("accepts a valid SENTRY_DSN URL", async () => {
+    const { env } = await loadServerEnv({
+      SENTRY_DSN: "https://key@o1.ingest.sentry.io/1",
+    });
+    expect(env.SENTRY_DSN).toBe("https://key@o1.ingest.sentry.io/1");
+  });
+
+  it("leaves SENTRY_DSN undefined when omitted", async () => {
+    const { env } = await loadServerEnv({ SENTRY_DSN: undefined });
+    expect(env.SENTRY_DSN).toBeUndefined();
+  });
+
+  it("throws when SENTRY_DSN is not a valid URL", async () => {
+    await expect(loadServerEnv({ SENTRY_DSN: "not-a-url" })).rejects.toThrow(
+      INVALID_ENV_ERROR
+    );
   });
 
   it("parses a fully valid environment", async () => {
