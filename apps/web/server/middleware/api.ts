@@ -10,12 +10,12 @@ import { createApp } from "server";
 const honoApp = createApp();
 
 export default defineEventHandler(async (event) => {
-  if (!event.path.startsWith("/api")) {
+  const url = getRequestURL(event);
+  if (!url.pathname.startsWith("/api")) {
     return;
   }
 
   const method = getMethod(event);
-  const url = getRequestURL(event);
   const headers = getHeaders(event) as Record<string, string>;
 
   let body: Buffer | undefined;
