@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.12] - 2026-07-03
+
+### Fixed
+
+- The 30-minute stuck-scan recovery threshold is now configurable via the `SCAN_STUCK_THRESHOLD_MINUTES` environment variable instead of being hardcoded, and is covered by tests at the exact boundary. (#184)
+
 ## [1.15.11] - 2026-07-03
 
 ### Fixed

@@ -19,6 +19,13 @@ export const env = createEnv({
     GITHUB_CLIENT_SECRET: z.string().min(1),
     // AES-256-GCM key for encrypting secrets at rest (64 hex chars = 32 bytes)
     SECRET_ENCRYPTION_KEY: z.string().length(64),
+    // Minutes after which a still-"running" scan is treated as orphaned
+    // (worker died) and recovered as timed out.
+    SCAN_STUCK_THRESHOLD_MINUTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(30),
   },
   runtimeEnv: process.env,
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,

@@ -82,8 +82,9 @@ export const scansRoute = new Hono<AppEnv>()
       throw new HTTPException(404, { message: "Scan not found" });
     }
 
-    // Recover orphaned scans: if still "running" past 30 min, the worker died
-    const STUCK_THRESHOLD_MS = 30 * 60 * 1000;
+    // Recover orphaned scans: if a scan is still "running" past the
+    // configured threshold, the worker died — mark it timed out.
+    const STUCK_THRESHOLD_MS = env.SCAN_STUCK_THRESHOLD_MINUTES * 60 * 1000;
     if (
       row.status === "running" &&
       row.startedAt &&
@@ -258,7 +259,8 @@ export const scansRoute = new Hono<AppEnv>()
       .returning();
 
     // Fire-and-forget — scan runs in background until completion
-    // Stuck scans (no update for >10 min) are detected by STUCK_THRESHOLD_MS in GET /:id
+    // Stuck scans are recovered in GET /:id once they exceed
+    // SCAN_STUCK_THRESHOLD_MINUTES (see STUCK_THRESHOLD_MS there).
     const [owner, repoName] = repo.fullName.split("/") as [string, string];
     setImmediate(() => {
       runScan({

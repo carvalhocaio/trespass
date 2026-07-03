@@ -93,6 +93,7 @@ pnpm dev
 | `GITHUB_CLIENT_ID` | GitHub OAuth App client ID | Yes |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret | Yes |
 | `SECRET_ENCRYPTION_KEY` | 64-character hex key for AES-256-GCM | Yes |
+| `SCAN_STUCK_THRESHOLD_MINUTES` | Minutes after which a still-"running" scan is treated as orphaned and marked as timed out | No (default: `30`) |
 
 Generate a `SECRET_ENCRYPTION_KEY`:
 
@@ -162,7 +163,7 @@ trespass/
 ## Tests
 
 ```bash
-pnpm test          # run all 284 tests across the suite
+pnpm test          # run all 288 tests across the suite
 ```
 
 Tests run automatically on every pull request and push to main via GitHub Actions. No database required — all external I/O is mocked. Coverage is measured with v8 and enforced via minimum thresholds for both `apps/server` (`tests/`) and `apps/web`.

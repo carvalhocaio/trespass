@@ -16,6 +16,7 @@ const MANAGED_KEYS = [
   ...Object.keys(VALID_SERVER_ENV),
   "NODE_ENV",
   "LOG_LEVEL",
+  "SCAN_STUCK_THRESHOLD_MINUTES",
   "SKIP_ENV_VALIDATION",
 ] as const;
 
@@ -100,6 +101,26 @@ describe("env/server", () => {
     });
     expect(env.NODE_ENV).toBe("production");
     expect(env.LOG_LEVEL).toBe("debug");
+  });
+
+  it("defaults SCAN_STUCK_THRESHOLD_MINUTES to 30 when omitted", async () => {
+    const { env } = await loadServerEnv({
+      SCAN_STUCK_THRESHOLD_MINUTES: undefined,
+    });
+    expect(env.SCAN_STUCK_THRESHOLD_MINUTES).toBe(30);
+  });
+
+  it("coerces a custom SCAN_STUCK_THRESHOLD_MINUTES to a number", async () => {
+    const { env } = await loadServerEnv({
+      SCAN_STUCK_THRESHOLD_MINUTES: "45",
+    });
+    expect(env.SCAN_STUCK_THRESHOLD_MINUTES).toBe(45);
+  });
+
+  it("throws when SCAN_STUCK_THRESHOLD_MINUTES is not positive", async () => {
+    await expect(
+      loadServerEnv({ SCAN_STUCK_THRESHOLD_MINUTES: "0" })
+    ).rejects.toThrow(INVALID_ENV_ERROR);
   });
 
   it("parses a fully valid environment", async () => {
