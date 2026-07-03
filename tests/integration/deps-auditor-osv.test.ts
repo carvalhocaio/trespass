@@ -97,4 +97,222 @@ describe("auditDependencies", () => {
     const findings = await auditDependencies([manifest]);
     expect(findings).toHaveLength(0);
   });
+
+  it.each([
+    { score: "8.5", expected: "high" },
+    { score: "5.0", expected: "medium" },
+    { score: "2.1", expected: "low" },
+    { score: undefined, expected: "low" },
+  ])("maps CVSS score $score to $expected severity", async ({
+    score,
+    expected,
+  }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              vulns: [
+                {
+                  id: "GHSA-severity-test",
+                  summary: "test vuln",
+                  severity: score ? [{ type: "CVSS_V3", score }] : undefined,
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.severity).toBe(expected);
+  });
+
+  it("returns no CVE id when aliases exist but none is CVE-prefixed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              vulns: [
+                {
+                  id: "GHSA-only-alias",
+                  summary: "test vuln",
+                  aliases: ["GHSA-only-alias"],
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.cveId).toBeNull();
+  });
+
+  it.each([
+    { affected: [{ ranges: [{ events: [{ introduced: "0" }] }] }] },
+    { affected: [{ ranges: [{}] }] },
+    { affected: [{}] },
+  ])("treats a fix-less advisory shape as having no fixed version", async (affected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [{ vulns: [{ id: "GHSA-no-fix", ...affected }] }],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.fixedIn).toBeNull();
+  });
+
+  it("falls back to a generated title/remediation when no CVE alias or fix exists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              vulns: [
+                {
+                  id: "GHSA-no-cve-no-fix",
+                  details: "Full advisory details.",
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.cveId).toBeNull();
+    expect(finding?.fixedIn).toBeNull();
+    expect(finding?.title).toBe("Vulnerability in lodash");
+    expect(finding?.description).toBe("Full advisory details.");
+    expect(finding?.remediation).toBe(
+      "Review GHSA-no-cve-no-fix and update lodash to a patched version."
+    );
+  });
+
+  it("falls back to the summary, then a default, when details are absent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              vulns: [{ id: "GHSA-summary-only", summary: "Just a summary" }],
+            },
+          ],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.description).toBe("Just a summary");
+  });
+
+  it("falls back to a default description when neither details nor summary exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [{ vulns: [{ id: "GHSA-bare" }] }],
+        }),
+      })
+    );
+
+    const manifest = {
+      type: "npm" as const,
+      path: "package.json",
+      content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+    };
+
+    const [finding] = await auditDependencies([manifest]);
+    expect(finding?.description).toBe("See OSV entry for details.");
+  });
+
+  it("audits Python requirements alongside npm dependencies", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            { vulns: [] },
+            {
+              vulns: [
+                {
+                  id: "GHSA-django",
+                  summary: "Django vuln",
+                  severity: [{ type: "CVSS_V3", score: "6.0" }],
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    const manifests = [
+      {
+        type: "npm" as const,
+        path: "package.json",
+        content: JSON.stringify({ dependencies: { "safe-pkg": "1.0.0" } }),
+      },
+      {
+        type: "python" as const,
+        path: "requirements.txt",
+        content: "django==3.2.0\n",
+      },
+    ];
+
+    const [finding] = await auditDependencies(manifests);
+    expect(finding?.packageName).toBe("django");
+    expect(finding?.ecosystem).toBe("python");
+    expect(finding?.severity).toBe("medium");
+  });
 });

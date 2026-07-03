@@ -1,0 +1,101 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDbMock, type DbMock } from "../helpers/db-mock";
+import { TEST_ENV } from "../helpers/env-mock";
+
+const MOCK_USER = { id: "user-1", email: "test@example.com", name: "Test" };
+const MOCK_SESSION = { id: "session-1", userId: "user-1" };
+
+vi.mock("@trespass/auth", () => ({
+  auth: {
+    handler: vi.fn(),
+    api: {
+      getSession: vi.fn().mockResolvedValue({
+        user: MOCK_USER,
+        session: MOCK_SESSION,
+      }),
+    },
+  },
+}));
+
+vi.mock("@trespass/env/server", () => ({ env: TEST_ENV }));
+
+vi.mock("@trespass/crypto", () => ({
+  createCrypto: vi.fn(() => ({
+    encrypt: vi.fn((value: string) => `enc(${value})`),
+    decrypt: vi.fn((value: string) => `dec(${value})`),
+  })),
+}));
+
+const dbHolder = vi.hoisted(() => ({
+  db: undefined as DbMock | undefined,
+}));
+
+vi.mock("@trespass/db", () => ({
+  createDb: vi.fn(() => dbHolder.db),
+}));
+
+describe("functional: GET /api/repos", () => {
+  let app: Awaited<ReturnType<typeof import("@server/index").createApp>>;
+
+  beforeAll(async () => {
+    const { createApp } = await import("@server/index");
+    app = createApp();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dbHolder.db = createDbMock();
+  });
+
+  it("returns an empty list when the user has no synced repos", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/repos");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+  });
+
+  it("attaches the most recent scan to each repo", async () => {
+    const repoA = { id: "repo-a", name: "alpha" };
+    const repoB = { id: "repo-b", name: "beta" };
+    const olderScanA = {
+      id: "scan-old",
+      repoId: "repo-a",
+      status: "done",
+      summary: { total: 1 },
+      finishedAt: new Date("2024-01-01"),
+      startedAt: new Date("2024-01-01"),
+    };
+    const newerScanA = {
+      id: "scan-new",
+      repoId: "repo-a",
+      status: "done",
+      summary: { total: 2 },
+      finishedAt: new Date("2024-02-01"),
+      startedAt: new Date("2024-02-01"),
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [repoA, repoB],
+        [newerScanA, olderScanA],
+      ],
+    });
+
+    const res = await app.request("/api/repos");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([
+      {
+        ...repoA,
+        lastScan: {
+          id: "scan-new",
+          status: "done",
+          summary: { total: 2 },
+          finishedAt: newerScanA.finishedAt.toISOString(),
+        },
+      },
+      { ...repoB, lastScan: null },
+    ]);
+  });
+});
