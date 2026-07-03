@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.3] - 2026-07-03
+
+### Documentation
+
+- Corrected the `/about` page: secrets scanner pattern count (16 → 17, was missing Cloudinary URL detection), SAST pattern count (21 → 16), the full list of ignored scan paths, and a note on how secret findings are now handled inside test files.
+
 ## [1.17.2] - 2026-07-03
 
 ### Fixed

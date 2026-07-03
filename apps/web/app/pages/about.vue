@@ -54,14 +54,24 @@ useHead({ title: "About — Trespass" });
               Secrets Detection
             </h2>
             <Badge variant="outline" class="font-mono text-xs">
-              16 patterns
+              17 patterns
             </Badge>
           </div>
         </div>
         <p class="text-sm text-muted-foreground mb-4">
           Regex + entropy matching against hardcoded credentials, including
           secrets inside code comments. Ignores placeholders, example values,
-          and dummy strings to reduce false positives.
+          and dummy strings to reduce false positives. Inside test files (<code
+            class="text-foreground/80"
+            >*.test.ts</code
+          >, <code class="text-foreground/80">tests/</code>,
+          <code class="text-foreground/80">__tests__/</code>,
+          <code class="text-foreground/80">spec/</code>) the 4 generic patterns
+          (password/secret assignment, database connection string, JWT secret)
+          are skipped entirely, while vendor-specific patterns (AWS, GitHub,
+          Stripe, …) are reported at reduced
+          <code class="text-foreground/80">low</code>
+          severity instead of being hidden.
         </p>
         <ul
           class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs font-mono text-muted-foreground"
@@ -85,6 +95,10 @@ useHead({ title: "About — Trespass" });
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
             Twilio & Slack tokens
+          </li>
+          <li class="flex items-center gap-1.5">
+            <span class="text-primary">·</span>
+            Cloudinary URLs
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
@@ -114,7 +128,7 @@ useHead({ title: "About — Trespass" });
               SAST Patterns
             </h2>
             <Badge variant="outline" class="font-mono text-xs">
-              21 patterns
+              16 patterns
             </Badge>
           </div>
         </div>
@@ -412,8 +426,8 @@ useHead({ title: "About — Trespass" });
           </p>
           <p class="text-muted-foreground leading-relaxed">
             <code class="text-foreground/80"
-              >node_modules/ dist/ build/ .next/ .nuxt/ vendor/ __pycache__/
-              .venv/</code
+              >node_modules/ .git/ dist/ build/ .next/ .nuxt/ coverage/ .cache/
+              vendor/ __pycache__/ .venv/ venv/</code
             >
           </p>
         </div>
