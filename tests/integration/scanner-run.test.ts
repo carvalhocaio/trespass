@@ -296,6 +296,34 @@ describe("runScan — countManifestPackages", () => {
     const step = findProgressStep("audit_deps") as { detail: string };
     expect(step.detail).toBe("1 vulnerabilities");
   });
+
+  it("ignores schema-invalid manifests (safeParse failure keeps accumulator)", async () => {
+    vi.mocked(getPackageManifests).mockResolvedValue([
+      {
+        content: JSON.stringify({ dependencies: [1, 2, 3] }),
+        path: "package.json",
+        type: "npm",
+      },
+    ]);
+    vi.mocked(auditDependencies).mockResolvedValue([
+      {
+        cveId: null,
+        description: "x",
+        ecosystem: "npm",
+        fixedIn: null,
+        installedVersion: "1",
+        packageName: "a",
+        remediation: "y",
+        severity: "low",
+        title: "t",
+      },
+    ]);
+
+    await runScan(makeInput());
+
+    const step = findProgressStep("audit_deps") as { detail: string };
+    expect(step.detail).toBe("1 vulnerabilities");
+  });
 });
 
 describe("runScan — phaseCodeScan", () => {

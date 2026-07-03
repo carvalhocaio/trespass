@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.11] - 2026-07-03
+
+### Fixed
+
+- Repository manifest files (`package.json`, `requirements.txt`-style) are now validated against an explicit schema before their dependency counts are used, instead of trusting the parsed JSON shape blindly. Malformed manifests are skipped safely instead of risking an unclear runtime failure. (#183)
+
 ## [1.15.10] - 2026-07-02
 
 ### Fixed
