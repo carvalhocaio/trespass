@@ -1,3 +1,5 @@
+import { isTestFile } from "./test-file";
+
 export interface SecretMatch {
   description: string;
   inComment: boolean;
@@ -177,6 +179,35 @@ function isCommentLine(line: string): boolean {
   );
 }
 
+/** Marker appended to a finding's description when it lives in a test file. */
+const TEST_FILE_DESCRIPTION_SUFFIX = " (detected in a test file)";
+
+/**
+ * Builds a finding for a matched pattern. Findings in test files are reported
+ * at `low` severity (intentional fixtures) while production files keep the
+ * pattern's original severity.
+ */
+function buildSecretMatch(
+  pattern: SecretPattern,
+  filePath: string,
+  lineNumber: number,
+  scannedLine: string,
+  inComment: boolean,
+  inTestFile: boolean
+): SecretMatch {
+  return {
+    title: `${pattern.name} exposed in ${filePath}`,
+    description: inTestFile
+      ? `${pattern.description}${TEST_FILE_DESCRIPTION_SUFFIX}`
+      : pattern.description,
+    inComment,
+    severity: inTestFile ? "low" : pattern.severity,
+    line: lineNumber,
+    snippet: scannedLine.trim().slice(0, 200),
+    remediation: pattern.remediation,
+  };
+}
+
 /**
  * Scans a single file's content for hardcoded secrets.
  * Returns one finding per matched line (deduped by pattern+line).
@@ -188,6 +219,7 @@ export function scanFileForSecrets(
   const lines = content.split("\n");
   const matches: SecretMatch[] = [];
   const seen = new Set<string>();
+  const inTestFile = isTestFile(filePath);
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
@@ -215,15 +247,16 @@ export function scanFileForSecrets(
       }
       seen.add(dedupeKey);
 
-      matches.push({
-        title: `${pattern.name} exposed in ${filePath}`,
-        description: pattern.description,
-        inComment,
-        severity: pattern.severity,
-        line: i + 1,
-        snippet: scannedLine.trim().slice(0, 200),
-        remediation: pattern.remediation,
-      });
+      matches.push(
+        buildSecretMatch(
+          pattern,
+          filePath,
+          i + 1,
+          scannedLine,
+          inComment,
+          inTestFile
+        )
+      );
     }
   }
 

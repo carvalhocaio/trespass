@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-07-03
+
+### Fixed
+
+- Secrets scanner findings inside test files (`*.test.ts`, `*.spec.ts`, `tests/`, `__tests__/`, `spec/`) are now reported at `low` severity instead of their original (often `critical`/`high`) severity, cutting noise from intentional test fixtures — the finding is still reported, not hidden, in case a real credential ends up in a test by mistake.
+
+### Improved
+
+- Unified test-file detection between the secrets scanner and the LLM code reviewer (previously duplicated, and the old regex missed common cases like `packages/db/src/index.test.ts`).
+
 ## [1.17.0] - 2026-07-03
 
 ### Added
