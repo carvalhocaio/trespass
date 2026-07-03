@@ -107,8 +107,7 @@ describe("lib/sentry", () => {
       exception: {
         values: [
           {
-            value:
-              "decrypt failed for ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            value: `decrypt failed for ghp_${"a".repeat(36)}`,
           },
         ],
       },
