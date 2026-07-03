@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.4] - 2026-07-03
+
+### Fixed
+
+- The Nuxt→Hono API dispatch middleware now checks the normalized request path instead of the raw one, closing a path-traversal edge case (`/api/../<route>`) that could have bypassed the `/api` prefix check if a non-API route were ever added behind it.
+
 ## [1.17.3] - 2026-07-03
 
 ### Documentation
