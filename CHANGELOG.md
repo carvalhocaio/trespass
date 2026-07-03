@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.10] - 2026-07-02
+
+### Fixed
+
+- `apps/web` test suite now generates and enforces code coverage (v8 provider), matching the server suite. Previously the CI already uploaded a coverage report for the web app but nothing produced it. (#185)
+
 ## [1.15.9] - 2026-06-27
 
 ### Added
