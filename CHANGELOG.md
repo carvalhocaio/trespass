@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-07-03
+
+### Added
+
+- New `GET /ready` endpoint reports whether the API can actually reach the database, returning `503` when it can't — complementing the existing `/health` liveness check for use by orchestrators and uptime monitors. (#182)
+
 ## [1.15.12] - 2026-07-03
 
 ### Fixed
