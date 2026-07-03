@@ -7,6 +7,7 @@ const MOCK_SESSION = { id: "session-1", userId: "user-1" };
 
 const JSON_HEADERS = { "content-type": "application/json" };
 const THIRTY_ONE_MINUTES_MS = 31 * 60 * 1000;
+const TWENTY_NINE_MINUTES_MS = 29 * 60 * 1000;
 
 vi.mock("@trespass/auth", () => ({
   auth: {
@@ -107,6 +108,23 @@ describe("functional: /api/scans", () => {
     expect(dbHolder.db.update).toHaveBeenCalled();
     const body = (await res.json()) as { scan: { status: string } };
     expect(body.scan.status).toBe("error");
+  });
+
+  it("GET /:id keeps a scan below the configured threshold running", async () => {
+    const nearStart = new Date(Date.now() - TWENTY_NINE_MINUTES_MS);
+    const scanRow = {
+      id: "scan-1",
+      status: "running",
+      startedAt: nearStart,
+    };
+    dbHolder.db = createDbMock({ selectResults: [[scanRow], []] });
+
+    const res = await app.request("/api/scans/scan-1");
+
+    expect(res.status).toBe(200);
+    expect(dbHolder.db.update).not.toHaveBeenCalled();
+    const body = (await res.json()) as { scan: { status: string } };
+    expect(body.scan.status).toBe("running");
   });
 
   it("GET /:id leaves a recently started running scan untouched", async () => {
