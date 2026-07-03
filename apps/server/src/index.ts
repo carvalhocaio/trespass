@@ -1,6 +1,8 @@
 import { serve } from "@hono/node-server";
 import { auth } from "@trespass/auth";
+import { createDb } from "@trespass/db";
 import { env } from "@trespass/env/server";
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger as honoLogger } from "hono/logger";
@@ -42,6 +44,17 @@ export function createApp() {
 
   app.get("/", (c) => c.text("OK"));
   app.get("/health", (c) => c.json({ ok: true }));
+
+  app.get("/ready", async (c) => {
+    try {
+      const db = createDb();
+      await db.execute(sql`select 1`);
+      return c.json({ ok: true });
+    } catch (err) {
+      logger.error({ err }, "ready check failed");
+      return c.json({ ok: false }, 503);
+    }
+  });
 
   return app;
 }
