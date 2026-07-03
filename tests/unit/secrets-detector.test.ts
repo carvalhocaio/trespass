@@ -107,4 +107,41 @@ describe("scanFileForSecrets", () => {
     const awsFindings = results.filter((r) => r.title.includes("AWS"));
     expect(awsFindings).toHaveLength(1);
   });
+
+  it("downgrades a critical connection string to low in a test file", () => {
+    const content = `const url = "${"postgres"}://user:pass@localhost:5432/trespass"`;
+    const results = scanFileForSecrets(
+      content,
+      "packages/db/src/index.test.ts"
+    );
+    const dbFinding = results.find((r) => r.title.includes("Database"));
+    expect(dbFinding?.severity).toBe("low");
+    expect(dbFinding?.description).toContain("detected in a test file");
+  });
+
+  it("keeps the critical connection string severity in a production file", () => {
+    const content = `const url = "${"postgres"}://user:pass@localhost:5432/trespass"`;
+    const results = scanFileForSecrets(content, "src/config.ts");
+    const dbFinding = results.find((r) => r.title.includes("Database"));
+    expect(dbFinding?.severity).toBe("critical");
+    expect(dbFinding?.description).not.toContain("detected in a test file");
+  });
+
+  it("downgrades a high generic secret to low in a test file", () => {
+    const content = 'const GITHUB_CLIENT_SECRET = "gh-client-secret"';
+    const results = scanFileForSecrets(content, "tests/functional/foo.test.ts");
+    const secretFinding = results.find((r) =>
+      r.title.includes("Generic Secret")
+    );
+    expect(secretFinding?.severity).toBe("low");
+  });
+
+  it("keeps the high generic secret severity in a production file", () => {
+    const content = 'const GITHUB_CLIENT_SECRET = "gh-client-secret"';
+    const results = scanFileForSecrets(content, "src/config.ts");
+    const secretFinding = results.find((r) =>
+      r.title.includes("Generic Secret")
+    );
+    expect(secretFinding?.severity).toBe("high");
+  });
 });

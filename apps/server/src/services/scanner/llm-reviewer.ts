@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { logger } from "../../lib/logger";
+import { isTestFile } from "./test-file";
 
 export interface LlmConfig {
   apiKey: string;
@@ -63,8 +64,6 @@ function fetchWithTimeout(
     clearTimeout(timer)
   );
 }
-
-const TEST_FILE_RE = /\/(tests?|__tests?__|spec)\//i;
 
 const SYSTEM_PROMPT = `You are a senior application security engineer performing a code security review.
 
@@ -296,8 +295,7 @@ export async function reviewFileWithLlm(
 
   const findings: LlmFinding[] = [];
   let error: string | null = null;
-  const isTestFile = TEST_FILE_RE.test(filePath);
-  const fileContext = isTestFile
+  const fileContext = isTestFile(filePath)
     ? "NOTE: This is a test file. Credential-like strings are intentional test fixtures — do not flag them as vulnerabilities."
     : "NOTE: This is production source code.";
 
