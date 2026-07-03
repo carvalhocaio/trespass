@@ -12,6 +12,7 @@ export interface SecretMatch {
 
 interface SecretPattern {
   description: string;
+  isGeneric?: boolean;
   name: string;
   regex: RegExp;
   remediation: string;
@@ -108,6 +109,7 @@ const PATTERNS: SecretPattern[] = [
     name: "Generic Password Assignment",
     regex: /(?:password|passwd|pwd)\s*[=:]\s*['"][^'"]{6,}['"]/i,
     severity: "high",
+    isGeneric: true,
     description: "Hardcoded password found in source code.",
     remediation:
       "Remove the password and use environment variables or a secrets manager.",
@@ -116,6 +118,7 @@ const PATTERNS: SecretPattern[] = [
     name: "Generic Secret Assignment",
     regex: /(?:secret|api_key|apikey|access_token)\s*[=:]\s*['"][^'"]{8,}['"]/i,
     severity: "high",
+    isGeneric: true,
     description: "Hardcoded secret or API key found in source code.",
     remediation: "Use environment variables or a dedicated secrets manager.",
   },
@@ -123,6 +126,7 @@ const PATTERNS: SecretPattern[] = [
     name: "Database Connection String",
     regex: /(?:postgres|mysql|mongodb|redis):\/\/[^:]+:[^@]+@[a-zA-Z0-9.\-_]+/i,
     severity: "critical",
+    isGeneric: true,
     description: "Database connection string with credentials found in source.",
     remediation:
       "Remove credentials from the connection string and use environment variables.",
@@ -131,6 +135,7 @@ const PATTERNS: SecretPattern[] = [
     name: "JWT Secret",
     regex: /jwt[_-]?secret\s*[=:]\s*['"][^'"]{8,}['"]/i,
     severity: "high",
+    isGeneric: true,
     description: "JWT secret found in source code.",
     remediation:
       "Use a randomly generated secret from environment variables. Rotate the existing secret.",
@@ -246,6 +251,10 @@ export function scanFileForSecrets(
         continue;
       }
       seen.add(dedupeKey);
+
+      if (inTestFile && pattern.isGeneric) {
+        continue;
+      }
 
       matches.push(
         buildSecretMatch(

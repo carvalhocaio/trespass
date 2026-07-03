@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.17.1] - 2026-07-03
+## [1.17.2] - 2026-07-03
+
+### Fixed
+
+- Generic-shaped secret findings (password/secret/API-key assignments, database connection strings, JWT secrets) inside test files are no longer reported at all, instead of being surfaced at `low` severity — these patterns match any string in the right shape, so they were almost always intentional test fixtures. Vendor-specific patterns (AWS, GitHub, Stripe, private keys, etc.) still get reported at `low` severity in test files, as a safety net.
+
+
 
 ### Fixed
 

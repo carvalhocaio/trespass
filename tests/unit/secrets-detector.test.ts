@@ -108,15 +108,14 @@ describe("scanFileForSecrets", () => {
     expect(awsFindings).toHaveLength(1);
   });
 
-  it("downgrades a critical connection string to low in a test file", () => {
+  it("omits a generic connection string finding entirely in a test file", () => {
     const content = `const url = "${"postgres"}://user:pass@localhost:5432/trespass"`;
     const results = scanFileForSecrets(
       content,
       "packages/db/src/index.test.ts"
     );
     const dbFinding = results.find((r) => r.title.includes("Database"));
-    expect(dbFinding?.severity).toBe("low");
-    expect(dbFinding?.description).toContain("detected in a test file");
+    expect(dbFinding).toBeUndefined();
   });
 
   it("keeps the critical connection string severity in a production file", () => {
@@ -127,13 +126,12 @@ describe("scanFileForSecrets", () => {
     expect(dbFinding?.description).not.toContain("detected in a test file");
   });
 
-  it("downgrades a high generic secret to low in a test file", () => {
+  it("omits a generic secret finding entirely in a test file", () => {
     const content = 'const GITHUB_CLIENT_SECRET = "gh-client-secret"';
     const results = scanFileForSecrets(content, "tests/functional/foo.test.ts");
-    const secretFinding = results.find((r) =>
-      r.title.includes("Generic Secret")
-    );
-    expect(secretFinding?.severity).toBe("low");
+    expect(
+      results.find((r) => r.title.includes("Generic Secret"))
+    ).toBeUndefined();
   });
 
   it("keeps the high generic secret severity in a production file", () => {
@@ -143,5 +141,22 @@ describe("scanFileForSecrets", () => {
       r.title.includes("Generic Secret")
     );
     expect(secretFinding?.severity).toBe("high");
+  });
+
+  it("reports a non-generic secret as low in a test file", () => {
+    const content = `const token = "ghp_${"a".repeat(36)}"`;
+    const results = scanFileForSecrets(content, "src/foo.test.ts");
+    const githubFinding = results.find((r) => r.title.includes("GitHub"));
+    expect(githubFinding?.severity).toBe("low");
+    expect(githubFinding?.description).toContain("detected in a test file");
+  });
+
+  it("returns no findings for a generic secret in a test file", () => {
+    const content = 'const GITHUB_CLIENT_SECRET = "gh-client-secret"';
+    const results = scanFileForSecrets(
+      content,
+      "packages/auth/src/index.test.ts"
+    );
+    expect(results).toHaveLength(0);
   });
 });
