@@ -1,3 +1,4 @@
+import { truncateLine } from "./limits";
 import { isTestFile } from "./test-file";
 
 export interface SecretMatch {
@@ -172,9 +173,6 @@ function isFalsePositive(match: string): boolean {
   return IGNORE_PATTERNS.some((p) => p.test(match));
 }
 
-/** Lines longer than this are truncated before regex scanning to prevent ReDoS on minified files. */
-const MAX_LINE_LENGTH = 10_000;
-
 function isCommentLine(line: string): boolean {
   const trimmed = line.trimStart();
   return (
@@ -229,8 +227,7 @@ export function scanFileForSecrets(
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
 
-    const scannedLine =
-      line.length > MAX_LINE_LENGTH ? line.slice(0, MAX_LINE_LENGTH) : line;
+    const scannedLine = truncateLine(line);
 
     const inComment = isCommentLine(scannedLine);
 

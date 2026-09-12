@@ -1,5 +1,7 @@
 export type { Octokit } from "@octokit/rest";
 
+import { retry } from "@octokit/plugin-retry";
+import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
 
 export interface RepoInfo {
@@ -27,13 +29,129 @@ export interface PackageManifest {
 }
 
 /**
+ * Thrown when the GitHub API fails for any reason other than a missing
+ * resource. Carries the HTTP status when the failure came from a response,
+ * and always keeps the original error as `cause`.
+ */
+export class GitHubApiError extends Error {
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null, cause: unknown) {
+    super(message, { cause });
+    this.name = "GitHubApiError";
+    this.status = status;
+  }
+}
+
+const HTTP_STATUS_NOT_FOUND = 404;
+
+/** Reads the HTTP status off an Octokit `RequestError`-shaped value. */
+function readHttpStatus(error: unknown): number | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+  if (!("status" in error)) {
+    return null;
+  }
+  const { status } = error;
+  return typeof status === "number" ? status : null;
+}
+
+function isNotFound(error: unknown): boolean {
+  return readHttpStatus(error) === HTTP_STATUS_NOT_FOUND;
+}
+
+function asGitHubApiError(error: unknown, operation: string): GitHubApiError {
+  const status = readHttpStatus(error);
+  const reason = error instanceof Error ? error.message : String(error);
+  const statusLabel = status === null ? "no response" : `status ${status}`;
+  return new GitHubApiError(
+    `GitHub API failed on ${operation} (${statusLabel}): ${reason}`,
+    status,
+    error
+  );
+}
+
+const USER_AGENT = "trespass/1.0";
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Retries for transient failures (network errors, 5xx), per request. */
+const MAX_REQUEST_RETRIES = 3;
+/** Retries granted after a primary or secondary rate limit is hit. */
+const MAX_THROTTLE_RETRIES = 2;
+
+interface ThrottleContext {
+  limitKind: string;
+  log: {
+    error: (message: string) => unknown;
+    warn: (message: string) => unknown;
+  };
+  request: { method: string; url: string };
+  retryAfter: number;
+  retryCount: number;
+}
+
+/**
+ * Grants a bounded number of retries after a rate limit. Both outcomes are
+ * logged — a throttled request is never dropped silently.
+ */
+function shouldRetryThrottled(context: ThrottleContext): boolean {
+  const { limitKind, log, request, retryAfter, retryCount } = context;
+  const target = `${request.method} ${request.url}`;
+
+  if (retryCount < MAX_THROTTLE_RETRIES) {
+    log.warn(
+      `${limitKind} hit on ${target} — retrying in ${retryAfter}s ` +
+        `(attempt ${retryCount + 1}/${MAX_THROTTLE_RETRIES})`
+    );
+    return true;
+  }
+
+  log.error(
+    `${limitKind} hit on ${target} — giving up after ` +
+      `${MAX_THROTTLE_RETRIES} retries`
+  );
+  return false;
+}
+
+const ResilientOctokit = Octokit.plugin(retry, throttling);
+
+/**
  * Creates an Octokit REST client authenticated with the user's PAT.
  * The PAT is decrypted by the caller immediately before use and never stored.
+ * Transient failures are retried and rate limits are respected, both bounded.
  */
 export function createOctokit(pat: string): Octokit {
-  return new Octokit({
+  return new ResilientOctokit({
     auth: pat,
-    userAgent: "trespass/1.0",
+    userAgent: USER_AGENT,
+    request: {
+      // Octokit's native-fetch transport ignores `request.timeout` — only an
+      // AbortSignal actually bounds the request.
+      fetch: (url: string, opts: RequestInit) =>
+        fetch(url, {
+          ...opts,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        }),
+    },
+    retry: { retries: MAX_REQUEST_RETRIES },
+    throttle: {
+      onRateLimit: (retryAfter, options, client, retryCount) =>
+        shouldRetryThrottled({
+          limitKind: "Primary rate limit",
+          log: client.log,
+          request: options,
+          retryAfter,
+          retryCount,
+        }),
+      onSecondaryRateLimit: (retryAfter, options, client, retryCount) =>
+        shouldRetryThrottled({
+          limitKind: "Secondary rate limit",
+          log: client.log,
+          request: options,
+          retryAfter,
+          retryCount,
+        }),
+    },
   });
 }
 
@@ -107,7 +225,9 @@ export async function getFileTree(
 
 /**
  * Returns the decoded content of a single file.
- * Returns null if the file is too large (>1 MB) or binary.
+ * Returns null if the file is absent, too large (>1 MB) or binary.
+ * Throws GitHubApiError on any other API failure — an unreadable file must
+ * not be mistaken for an absent one.
  */
 export async function getFileContent(
   octokit: Octokit,
@@ -130,8 +250,11 @@ export async function getFileContent(
     }
     // GitHub returns base64-encoded content with newlines
     return Buffer.from(data.content, "base64").toString("utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return null;
+    }
+    throw asGitHubApiError(error, `getContent ${owner}/${repo}:${path}`);
   }
 }
 
@@ -163,7 +286,15 @@ export async function getPackageManifests(
       if (knownPaths && !knownPaths.has(path)) {
         continue;
       }
-      const content = await getFileContent(octokit, owner, repo, path);
+      let content: string | null;
+      try {
+        content = await getFileContent(octokit, owner, repo, path);
+      } catch {
+        // getFileContent only ever throws GitHubApiError here (see its own
+        // contract above) — a single unreadable manifest (rate limit,
+        // transient 5xx) must not abort auditing for every other manifest.
+        continue;
+      }
       if (content !== null) {
         manifests.push({ type, path, content });
       }
@@ -180,6 +311,18 @@ export interface DuplicateIssueResult {
   issueUrl: string | null;
 }
 
+const NO_DUPLICATE_ISSUE: DuplicateIssueResult = Object.freeze({
+  duplicate: false,
+  isOpen: null,
+  issueNumber: null,
+  issueUrl: null,
+});
+
+/**
+ * Looks for an existing issue with the exact same title.
+ * Throws GitHubApiError when the search fails — a failed lookup must not be
+ * reported as "no duplicate", otherwise duplicated issues get created.
+ */
 export async function checkForDuplicateIssue(
   octokit: Octokit,
   owner: string,
@@ -189,8 +332,11 @@ export async function checkForDuplicateIssue(
   try {
     // Use Search API with is:issue to exclude PRs. listForRepo returns issues
     // and PRs mixed, so with many PRs the first page misses old issues.
+    // Strip quotes from the user-supplied title so it cannot close the
+    // phrase and append arbitrary search qualifiers to the query.
+    const safeTitle = title.replaceAll('"', "");
     const { data } = await octokit.rest.search.issuesAndPullRequests({
-      q: `repo:${owner}/${repo} is:issue "${title}"`,
+      q: `repo:${owner}/${repo} is:issue "${safeTitle}"`,
       per_page: 10,
       sort: "created",
       order: "desc",
@@ -204,18 +350,11 @@ export async function checkForDuplicateIssue(
         issueUrl: match.html_url,
       };
     }
-    return {
-      duplicate: false,
-      isOpen: null,
-      issueNumber: null,
-      issueUrl: null,
-    };
-  } catch {
-    return {
-      duplicate: false,
-      isOpen: null,
-      issueNumber: null,
-      issueUrl: null,
-    };
+    return NO_DUPLICATE_ISSUE;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return NO_DUPLICATE_ISSUE;
+    }
+    throw asGitHubApiError(error, `searchIssues ${owner}/${repo}`);
   }
 }

@@ -16,10 +16,10 @@ export default defineConfig({
         // coverage starts low because most of app/ and server/ is not
         // yet exercised (issue #185). Verify with `pnpm test` before
         // raising these — never lower them to make CI pass.
-        lines: 0.17,
-        functions: 4.87,
-        statements: 0.17,
-        branches: 6.02,
+        lines: 3,
+        functions: 17,
+        statements: 3,
+        branches: 35,
       },
     },
   },

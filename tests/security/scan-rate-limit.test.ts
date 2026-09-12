@@ -65,7 +65,7 @@ function makeChainReturning(value: unknown) {
 // Cria um mock de DB com respostas sequenciais por chamada a select()
 function makeDbWithSelectSequence(responses: unknown[]) {
   let callIdx = 0;
-  return {
+  const client = {
     select: vi.fn(() => makeChainReturning(responses[callIdx++] ?? [])),
     insert: vi.fn(() => ({
       values: vi.fn(() => ({
@@ -79,6 +79,13 @@ function makeDbWithSelectSequence(responses: unknown[]) {
         where: vi.fn().mockResolvedValue(undefined),
       })),
     })),
+    execute: vi.fn().mockResolvedValue(undefined),
+  };
+  // The transaction callback receives the same client — the select() queue
+  // keeps being consumed in the same order as before.
+  return {
+    ...client,
+    transaction: vi.fn((run: (tx: typeof client) => unknown) => run(client)),
   };
 }
 

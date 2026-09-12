@@ -41,26 +41,26 @@ export default defineConfig({
         // handful of points below account for the entire shortfall from a
         // literal 100%, and every one is a genuinely unreachable defensive
         // branch, not a gap we chose not to close:
-        //   - routes/scans.ts:159 and routes/secrets.ts:50 —
+        //   - routes/scans.ts:166 and routes/secrets.ts:50 —
         //     `parsed.error.issues[0]?.message ?? "..."`: a failed Zod
         //     safeParse always populates at least one issue.
-        //   - services/scanner/index.ts:59 —
+        //   - services/scanner/index.ts:63 —
         //     `path.split(".").pop()?.toLowerCase() ?? ""`: `.split()` never
         //     returns an empty array, so `.pop()` is never nullish.
         //   - services/scanner/deps-auditor.ts:114,151,208 — regex capture
         //     groups that are always populated on a successful match, an
         //     array index always in bounds, and a map key always registered
         //     by the same function before the lookup runs.
-        //   - services/scanner/llm-reviewer.ts:305 — array index always in
+        //   - services/scanner/llm-reviewer.ts:303 — array index always in
         //     bounds given the loop's own condition.
-        //   - services/scanner/sast-patterns.ts:240-241 and
-        //     services/scanner/secrets-detector.ts:214-215 — a dedupe guard
+        //   - services/scanner/sast-patterns.ts:242-243 and
+        //     services/scanner/secrets-detector.ts:248-249 — a dedupe guard
         //     that can't trigger because no two entries in either pattern
         //     list share the same id/name.
-        lines: 99.76,
+        lines: 99.8,
         functions: 100,
-        statements: 99.76,
-        branches: 95.83,
+        statements: 99.8,
+        branches: 96.94,
       },
     },
   },

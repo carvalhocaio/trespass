@@ -2,22 +2,21 @@ import { createCrypto } from "@trespass/crypto";
 import { createDb } from "@trespass/db";
 import { finding, repository, scan, userSecret } from "@trespass/db/schema/app";
 import { env } from "@trespass/env/server";
-import { and, desc, eq, gte, or } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { logger } from "../lib/logger";
+import { toRedactedMessage } from "../lib/redact";
 import { runScan } from "../services/scanner/index";
+import {
+  enforceScanCreationQuota,
+  ScanQuotaExceededError,
+} from "../services/scanner/quota";
 import type { AppEnv } from "../types";
 
 const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
-
-// Máximo de scans simultâneos por usuário (queued + running)
-const MAX_CONCURRENT_SCANS = 3;
-// Janela de 24h para scans com LLM
-const LLM_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
-// Máximo de scans com LLM por janela de 24h por usuário
-const MAX_LLM_SCANS_PER_DAY = 10;
 
 const createScanSchema = z.object({
   repoId: z.string().min(1),
@@ -214,49 +213,31 @@ export const scansRoute = new Hono<AppEnv>()
           }
         : null;
 
-    // Verificar limite de scans simultâneos ativos
-    const activeScans = await db
-      .select({ id: scan.id })
-      .from(scan)
-      .where(
-        and(
-          eq(scan.userId, user.id),
-          or(eq(scan.status, "queued"), eq(scan.status, "running"))
-        )
-      );
-
-    if (activeScans.length >= MAX_CONCURRENT_SCANS) {
-      throw new HTTPException(429, {
-        message: `You already have ${activeScans.length} active scan(s). Wait for them to finish before starting a new one.`,
-      });
-    }
-
-    // Verificar limite diário de scans com LLM quando o usuário tem LLM configurado e ativado
-    if (llmConfig !== null) {
-      const since = new Date(Date.now() - LLM_DAILY_WINDOW_MS);
-      const recentScans = await db
-        .select({ id: scan.id })
-        .from(scan)
-        .where(and(eq(scan.userId, user.id), gte(scan.createdAt, since)));
-
-      if (recentScans.length >= MAX_LLM_SCANS_PER_DAY) {
-        throw new HTTPException(429, {
-          message: `You have reached the limit of ${MAX_LLM_SCANS_PER_DAY} LLM-enriched scans per day. Disable LLM review or try again tomorrow.`,
-        });
-      }
-    }
-
-    // Create the scan row
+    // Quota checks and the insert must be atomic — see enforceScanCreationQuota.
     const scanId = nanoid();
-    const [newScan] = await db
-      .insert(scan)
-      .values({
-        id: scanId,
-        userId: user.id,
-        repoId: repo.id,
-        status: "queued",
+    const newScan = await db
+      .transaction(async (tx) => {
+        await enforceScanCreationQuota(tx, user.id, llmConfig !== null);
+
+        const [created] = await tx
+          .insert(scan)
+          .values({
+            id: scanId,
+            userId: user.id,
+            repoId: repo.id,
+            status: "queued",
+            includeLlm: llmConfig !== null,
+          })
+          .returning();
+
+        return created;
       })
-      .returning();
+      .catch((err: unknown) => {
+        if (err instanceof ScanQuotaExceededError) {
+          throw new HTTPException(429, { message: err.message });
+        }
+        throw err;
+      });
 
     // Fire-and-forget — scan runs in background until completion
     // Stuck scans are recovered in GET /:id once they exceed
@@ -272,6 +253,11 @@ export const scansRoute = new Hono<AppEnv>()
         defaultBranch: repo.defaultBranch,
         pat,
         llmConfig,
+      }).catch((err: unknown) => {
+        logger.error(
+          { scanId, repoId: repo.id, reason: toRedactedMessage(err) },
+          "background scan failed"
+        );
       });
     });
 

@@ -24,11 +24,10 @@ useHead({
   ],
 });
 
-const { $authClient } = useNuxtApp();
 const {
   public: { version },
 } = useRuntimeConfig();
-const session = $authClient.useSession();
+const { session } = await useAuthSession();
 
 const scanCategories = [
   {
@@ -133,7 +132,7 @@ const steps = [
           class="flex flex-col sm:flex-row items-center justify-center gap-4"
         >
           <Button
-            v-if="!session.data"
+            v-if="!session"
             size="lg"
             as-child
             class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-sm px-8 gap-2 group"

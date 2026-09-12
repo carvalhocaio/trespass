@@ -5,8 +5,7 @@ import { toast } from "vue-sonner";
 useHead({ title: "Settings — Trespass" });
 definePageMeta({ middleware: ["auth"] });
 
-const config = useRuntimeConfig();
-const BASE = config.public.serverUrl;
+const { apiFetch } = useApi();
 
 interface SecretsStatus {
   hasLlmKey: boolean;
@@ -37,9 +36,7 @@ watch(llmProvider, (p) => {
 
 async function fetchStatus() {
   try {
-    const res = await $fetch<SecretsStatus>(`${BASE}/api/me/secrets/status`, {
-      credentials: "include",
-    });
+    const res = await apiFetch<SecretsStatus>("/api/me/secrets/status");
     status.value = res;
     if (res.llmProvider) {
       llmProvider.value = res.llmProvider as typeof llmProvider.value;
@@ -67,11 +64,7 @@ async function saveSecrets() {
       body.llmModel = llmModel.value || defaultModels[llmProvider.value] || "";
     }
 
-    await $fetch(`${BASE}/api/me/secrets`, {
-      method: "PUT",
-      body,
-      credentials: "include",
-    });
+    await apiFetch("/api/me/secrets", { method: "PUT", body });
 
     toast.success("Settings saved");
     pat.value = "";
@@ -140,15 +133,24 @@ onMounted(fetchStatus);
             <Lock class="h-3.5 w-3.5" />
             PAT configured — enter a new one to replace it
           </div>
+          <Label
+            for="github-pat"
+            class="text-xs font-mono text-muted-foreground"
+            >TOKEN</Label
+          >
           <div class="relative">
             <Input
+              id="github-pat"
               v-model="pat"
               :type="showPat ? 'text' : 'password'"
               placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+              autocomplete="off"
+              spellcheck="false"
               class="bg-background border-border/50 font-mono text-sm pr-10"
             />
             <button
               type="button"
+              :aria-label="showPat ? 'Hide token' : 'Show token'"
               class="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               @click="showPat = !showPat"
             >
@@ -218,6 +220,8 @@ onMounted(fetchStatus);
               v-model="llmApiKey"
               type="password"
               placeholder="sk-..."
+              autocomplete="off"
+              spellcheck="false"
               class="bg-background border-border/50 font-mono text-sm"
             />
           </div>

@@ -1,3 +1,4 @@
+import { MAX_LINE_LENGTH } from "@server/services/scanner/limits";
 import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
 import { describe, expect, it } from "vitest";
 
@@ -91,5 +92,21 @@ describe("scanFileForPatterns", () => {
     const content = `hash: ${"md5"}(value)`;
     const results = scanFileForPatterns(content, "config.yaml");
     expect(results.some((r) => r.title.includes("MD5"))).toBe(false);
+  });
+
+  it("truncates over-long lines instead of scanning them whole", () => {
+    // Minified bundles are a ReDoS hazard — only the first
+    // MAX_LINE_LENGTH chars are scanned.
+    const padding = "x".repeat(MAX_LINE_LENGTH);
+    const content = `const r = ${padding}${"eval"}(input)`;
+    const results = scanFileForPatterns(content, "bundle.js");
+    expect(results).toHaveLength(0);
+  });
+
+  it("still flags a pattern within the scanned prefix of a long line", () => {
+    const padding = "x".repeat(MAX_LINE_LENGTH);
+    const content = `const r = ${"eval"}(input); ${padding}`;
+    const results = scanFileForPatterns(content, "bundle.js");
+    expect(results.some((r) => r.title.includes("eval"))).toBe(true);
   });
 });

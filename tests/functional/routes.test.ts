@@ -62,13 +62,11 @@ describe("functional: authenticated routes", () => {
     expect(res.status).toBe(200);
   });
 
-  it("GET /api/github/:owner/:repo/issues/check returns 200 with valid session", async () => {
+  it("GET /api/github/:owner/:repo/issues/check returns 404 for a repo the user has not synced", async () => {
     const res = await app.request(
       "/api/github/owner/repo/issues/check?title=%5BSecurity%5D+Test"
     );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toMatchObject({ duplicate: false, isOpen: null });
+    expect(res.status).toBe(404);
   });
 
   it("GET /api/github/:owner/:repo/issues/check returns 400 when title is missing", async () => {

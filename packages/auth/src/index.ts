@@ -9,6 +9,18 @@ import { env } from "@trespass/env/server";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 
+const RATE_LIMIT_WINDOW_SECONDS = 60;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+
+/** Credential endpoints are brute-forceable — they get a tighter budget. */
+const CREDENTIAL_WINDOW_SECONDS = 60;
+const CREDENTIAL_MAX_ATTEMPTS = 5;
+
+const credentialRule = {
+  window: CREDENTIAL_WINDOW_SECONDS,
+  max: CREDENTIAL_MAX_ATTEMPTS,
+};
+
 export function createAuth() {
   const db = createDb();
 
@@ -20,6 +32,20 @@ export function createAuth() {
     trustedOrigins: [env.CORS_ORIGIN],
     emailAndPassword: {
       enabled: true,
+    },
+    // `enabled` defaults to production-only, keeping dev/test unthrottled.
+    // In-memory storage: limits are per instance, not cluster-wide.
+    rateLimit: {
+      window: RATE_LIMIT_WINDOW_SECONDS,
+      max: RATE_LIMIT_MAX_REQUESTS,
+      storage: "memory",
+      customRules: {
+        "/sign-in/email": credentialRule,
+        "/sign-up/email": credentialRule,
+        "/forget-password": credentialRule,
+        "/reset-password": credentialRule,
+        "/change-password": credentialRule,
+      },
     },
     socialProviders: {
       github: {

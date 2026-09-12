@@ -1,3 +1,5 @@
+import { truncateLine } from "./limits";
+
 export interface SastMatch {
   description: string;
   line: number;
@@ -224,7 +226,7 @@ export function scanFileForPatterns(
   const seen = new Set<string>();
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
+    const line = truncateLine(lines[i] ?? "");
 
     for (const pattern of PATTERNS) {
       if (pattern.extensions && !pattern.extensions.includes(ext)) {

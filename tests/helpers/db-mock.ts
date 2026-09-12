@@ -80,13 +80,21 @@ export function createDbMock(config: DbMockConfig = {}) {
   const updateSet = vi.fn(() => ({ where: updateWhere }));
   const update = vi.fn(() => ({ set: updateSet }));
 
+  const execute = vi.fn().mockResolvedValue(undefined);
+
+  // The transaction callback receives the same client, so `selectResults` is
+  // consumed as one continuous queue across the whole request.
+  const client = { select, insert, update, execute };
+  const transaction = vi.fn((run: (tx: typeof client) => unknown) =>
+    run(client)
+  );
+
   return {
-    select,
-    insert,
+    ...client,
+    transaction,
     insertValues,
     insertReturningFn,
     onConflictDoUpdate,
-    update,
     updateSet,
     updateWhere,
     updateReturningFn,

@@ -1,17 +1,40 @@
-import { Octokit } from "@octokit/rest";
+import type { Octokit } from "@octokit/rest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkForDuplicateIssue,
   createOctokit,
+  GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
   listUserRepos,
 } from "./index";
 
+const octokitMock = vi.hoisted(() => {
+  const octokitConstructor = vi.fn();
+  return Object.assign(octokitConstructor, {
+    plugin: vi.fn(() => octokitConstructor),
+  });
+});
+
 vi.mock("@octokit/rest", () => ({
-  Octokit: vi.fn(),
+  Octokit: octokitMock,
 }));
+
+const HTTP_STATUS_NOT_FOUND = 404;
+const HTTP_STATUS_UNAUTHORIZED = 401;
+const HTTP_STATUS_SERVER_ERROR = 500;
+
+function httpError(status: number, message = "GitHub failure"): Error {
+  return Object.assign(new Error(message), { status });
+}
+
+type ThrottleHandler = (
+  retryAfter: number,
+  request: { method: string; url: string },
+  client: { log: { error: FnMock; warn: FnMock } },
+  retryCount: number
+) => boolean;
 
 type FnMock = ReturnType<typeof vi.fn>;
 
@@ -65,10 +88,60 @@ describe("createOctokit", () => {
   it("constructs Octokit with the PAT and trespass user agent", () => {
     createOctokit("ghp_secret");
 
-    expect(Octokit).toHaveBeenCalledWith({
-      auth: "ghp_secret",
-      userAgent: "trespass/1.0",
-    });
+    expect(octokitMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth: "ghp_secret",
+        userAgent: "trespass/1.0",
+      })
+    );
+  });
+
+  it("configures a request timeout, retries and throttling handlers", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("ok"));
+    createOctokit("ghp_secret");
+
+    const [options] = octokitMock.mock.calls[0] as [
+      {
+        request: { fetch: typeof fetch };
+        retry: { retries: number };
+        throttle: {
+          onRateLimit: unknown;
+          onSecondaryRateLimit: unknown;
+        };
+      },
+    ];
+
+    // Octokit's native-fetch transport ignores `request.timeout` — only a
+    // custom `fetch` that attaches an AbortSignal actually bounds requests.
+    await options.request.fetch("https://api.github.com/", {});
+    const [, requestInit] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(requestInit.signal).toBeInstanceOf(AbortSignal);
+
+    expect(options.retry.retries).toBeGreaterThan(0);
+    expect(options.throttle.onRateLimit).toBeTypeOf("function");
+    expect(options.throttle.onSecondaryRateLimit).toBeTypeOf("function");
+  });
+
+  it.each([
+    "onRateLimit",
+    "onSecondaryRateLimit",
+  ] as const)("%s retries up to the bound, then gives up", (handlerName) => {
+    createOctokit("ghp_secret");
+
+    const [options] = octokitMock.mock.calls[0] as [
+      { throttle: Record<typeof handlerName, ThrottleHandler> },
+    ];
+    const handler = options.throttle[handlerName];
+    const log = { error: vi.fn(), warn: vi.fn() };
+    const request = { method: "GET", url: "/repos/acme/repo" };
+    const client = { log };
+
+    expect(handler(1, request, client, 0)).toBe(true);
+    expect(handler(1, request, client, 2)).toBe(false);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.error).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -237,13 +310,44 @@ describe("getFileContent", () => {
     expect(result).toBeNull();
   });
 
-  it("returns null when octokit throws (e.g. 404)", async () => {
+  it("returns null when the file does not exist (404)", async () => {
     const fake = makeOctokit();
-    fake.rest.repos.getContent.mockRejectedValueOnce(new Error("Not Found"));
+    fake.rest.repos.getContent.mockRejectedValueOnce(
+      httpError(HTTP_STATUS_NOT_FOUND, "Not Found")
+    );
 
     const result = await getFileContent(asOctokit(fake), "acme", "repo", "f");
 
     expect(result).toBeNull();
+  });
+
+  it("throws GitHubApiError when the API fails with a non-404 status", async () => {
+    const fake = makeOctokit();
+    const cause = httpError(HTTP_STATUS_UNAUTHORIZED, "Bad credentials");
+    fake.rest.repos.getContent.mockRejectedValueOnce(cause);
+
+    const promise = getFileContent(asOctokit(fake), "acme", "repo", "f");
+
+    await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
+    await expect(promise).rejects.toMatchObject({
+      status: HTTP_STATUS_UNAUTHORIZED,
+      cause,
+    });
+  });
+
+  it.each([
+    ["an Error without status", new Error("ECONNRESET")],
+    ["a non-object rejection", "socket hang up"],
+    ["a null rejection", null],
+    ["a non-numeric status", { status: "500" }],
+  ])("throws GitHubApiError with a null status for %s", async (_label, rejection) => {
+    const fake = makeOctokit();
+    fake.rest.repos.getContent.mockRejectedValueOnce(rejection);
+
+    const promise = getFileContent(asOctokit(fake), "acme", "repo", "f");
+
+    await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
+    await expect(promise).rejects.toMatchObject({ status: null });
   });
 });
 
@@ -315,7 +419,7 @@ describe("getPackageManifests", () => {
           data: { type: "file", content: encode("module x") },
         });
       }
-      return Promise.reject(new Error("Not Found"));
+      return Promise.reject(httpError(HTTP_STATUS_NOT_FOUND, "Not Found"));
     });
 
     const result = await getPackageManifests(asOctokit(fake), "acme", "repo");
@@ -324,6 +428,19 @@ describe("getPackageManifests", () => {
       { type: "npm", path: "package.json", content: '{"name":"x"}' },
       { type: "go", path: "go.mod", content: "module x" },
     ]);
+  });
+
+  it("skips a manifest whose read fails instead of aborting the rest", async () => {
+    const fake = makeOctokit();
+    fake.rest.repos.getContent.mockRejectedValue(
+      httpError(HTTP_STATUS_SERVER_ERROR)
+    );
+
+    // A single transient failure (rate limit, 5xx) must not stop dependency
+    // auditing from running on every other manifest in the repo.
+    await expect(
+      getPackageManifests(asOctokit(fake), "acme", "repo")
+    ).resolves.toEqual([]);
   });
 });
 
@@ -406,10 +523,10 @@ describe("checkForDuplicateIssue", () => {
     });
   });
 
-  it("returns a non-duplicate result when the search API throws", async () => {
+  it("returns a non-duplicate result when the search returns 404", async () => {
     const fake = makeOctokit();
     fake.rest.search.issuesAndPullRequests.mockRejectedValueOnce(
-      new Error("rate limited")
+      httpError(HTTP_STATUS_NOT_FOUND, "Not Found")
     );
 
     const result = await checkForDuplicateIssue(
@@ -424,6 +541,25 @@ describe("checkForDuplicateIssue", () => {
       isOpen: null,
       issueNumber: null,
       issueUrl: null,
+    });
+  });
+
+  it("throws GitHubApiError when the search API fails", async () => {
+    const fake = makeOctokit();
+    fake.rest.search.issuesAndPullRequests.mockRejectedValueOnce(
+      httpError(HTTP_STATUS_SERVER_ERROR, "rate limited")
+    );
+
+    const promise = checkForDuplicateIssue(
+      asOctokit(fake),
+      "acme",
+      "repo",
+      "Secret leaked"
+    );
+
+    await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
+    await expect(promise).rejects.toMatchObject({
+      status: HTTP_STATUS_SERVER_ERROR,
     });
   });
 });

@@ -5,6 +5,7 @@ import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
 import { scanFileForSecrets } from "@server/services/scanner/secrets-detector";
 import {
   createOctokit,
+  GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
@@ -15,10 +16,21 @@ import {
   type ScannerDbMock,
 } from "../helpers/scanner-db-mock";
 
-const { SCAN_TABLE, FINDING_TABLE } = vi.hoisted(() => ({
-  SCAN_TABLE: { __table: "scan" },
-  FINDING_TABLE: { __table: "finding" },
-}));
+const { SCAN_TABLE, FINDING_TABLE, MockGitHubApiError } = vi.hoisted(() => {
+  class MockGitHubApiError extends Error {
+    readonly status: number | null;
+    constructor(message: string, status: number | null = null) {
+      super(message);
+      this.name = "GitHubApiError";
+      this.status = status;
+    }
+  }
+  return {
+    SCAN_TABLE: { __table: "scan" },
+    FINDING_TABLE: { __table: "finding" },
+    MockGitHubApiError,
+  };
+});
 
 let mockDb: ScannerDbMock;
 
@@ -36,6 +48,7 @@ vi.mock("@trespass/github", () => ({
   getFileTree: vi.fn(),
   getFileContent: vi.fn(),
   getPackageManifests: vi.fn(),
+  GitHubApiError: MockGitHubApiError,
 }));
 
 vi.mock("@server/services/scanner/deps-auditor", () => ({
@@ -388,6 +401,36 @@ describe("runScan — phaseCodeScan", () => {
     await runScan(makeInput({ llmConfig: OPENAI_CONFIG }));
 
     expect(reviewFileWithLlm).not.toHaveBeenCalled();
+  });
+
+  it("skips a file whose read throws GitHubApiError and keeps scanning", async () => {
+    vi.mocked(getFileTree).mockResolvedValue([
+      blob("src/blocked.ts"),
+      blob("src/ok.ts"),
+    ]);
+    vi.mocked(getFileContent).mockImplementation(
+      (_octokit, _owner, _repoName, path) =>
+        path === "src/blocked.ts"
+          ? Promise.reject(new GitHubApiError("rate limited", 403))
+          : Promise.resolve("const x = 1;")
+    );
+
+    await runScan(makeInput());
+
+    // The unreadable file is skipped, not counted — only the other one is.
+    const step = findProgressStep("scan_code");
+    expect(step?.detail).toBe("1 files · 0 flagged");
+    expect(mockDb.getScan().status).toBe("done");
+  });
+
+  it("rethrows a non-GitHubApiError from getFileContent and errors the scan", async () => {
+    vi.mocked(getFileTree).mockResolvedValue([blob("src/app.ts")]);
+    vi.mocked(getFileContent).mockRejectedValue(new Error("network down"));
+
+    await runScan(makeInput());
+
+    expect(mockDb.getScan().status).toBe("error");
+    expect(mockDb.getScan().error).toContain("network down");
   });
 
   it("marks scan_code interrupted and rethrows on cancellation mid-loop", async () => {

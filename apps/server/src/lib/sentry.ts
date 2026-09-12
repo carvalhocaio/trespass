@@ -7,27 +7,11 @@ import {
 } from "@sentry/node";
 import { env } from "@trespass/env/server";
 
+import { REDACTED, redactSecrets } from "./redact";
+
 // Request fields that may carry GitHub PATs, the AES key, session cookies, or
 // user-submitted secrets. They must never leave the process.
 const SENSITIVE_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
-const REDACTED = "[redacted]";
-
-// Matches secret shapes that could end up interpolated into an error message
-// or stack trace (GitHub PATs, the 64-char hex AES key, JWTs) — a last line
-// of defense beyond request/cookie/body scrubbing above.
-const SECRET_PATTERNS = [
-  /gh[pousr]_[A-Za-z0-9]{36,}/g,
-  /github_pat_[A-Za-z0-9_]{22,}/g,
-  /\b[a-f0-9]{64}\b/gi,
-  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-];
-
-function redactSecrets(text: string): string {
-  return SECRET_PATTERNS.reduce(
-    (acc, pattern) => acc.replace(pattern, REDACTED),
-    text
-  );
-}
 
 let initialized = false;
 

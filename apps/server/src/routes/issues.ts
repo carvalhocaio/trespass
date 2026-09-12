@@ -1,15 +1,43 @@
 import { createCrypto } from "@trespass/crypto";
 import { createDb } from "@trespass/db";
-import { userSecret } from "@trespass/db/schema/app";
+import { repository, userSecret } from "@trespass/db/schema/app";
 import { env } from "@trespass/env/server";
-import { checkForDuplicateIssue, createOctokit } from "@trespass/github";
-import { eq } from "drizzle-orm";
+import {
+  checkForDuplicateIssue,
+  createOctokit,
+  GitHubApiError,
+} from "@trespass/github";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { AppEnv } from "../types";
 
 const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
+
+const GITHUB_STATUS_UNAUTHORIZED = 401;
+const GITHUB_STATUS_FORBIDDEN = 403;
+
+/**
+ * Turns a credential or permission failure into the matching 4xx so the user
+ * knows what to fix. The upstream message is never forwarded — it can carry
+ * the token that produced it. Any other GitHub failure is an upstream outage
+ * and is re-thrown for the app-wide handler, which reports it and answers a
+ * generic 500 (its policy: no 5xx detail leaves the server).
+ */
+function rethrowAsHttpException(err: GitHubApiError): never {
+  if (err.status === GITHUB_STATUS_UNAUTHORIZED) {
+    throw new HTTPException(GITHUB_STATUS_UNAUTHORIZED, {
+      message: "GitHub rejected the configured PAT. Update it in Settings.",
+    });
+  }
+  if (err.status === GITHUB_STATUS_FORBIDDEN) {
+    throw new HTTPException(GITHUB_STATUS_FORBIDDEN, {
+      message: "GitHub denied access to this repository or rate-limited it.",
+    });
+  }
+  throw err;
+}
 
 export const issuesRoute = new Hono<AppEnv>().get(
   "/:owner/:repo/issues/check",
@@ -26,6 +54,24 @@ export const issuesRoute = new Hono<AppEnv>().get(
     }
 
     const db = createDb();
+
+    // The user's PAT may only be pointed at repos they have synced — an
+    // arbitrary owner/repo from the URL would turn this into a proxy.
+    const [ownedRepo] = await db
+      .select({ id: repository.id })
+      .from(repository)
+      .where(
+        and(
+          eq(repository.fullName, `${owner}/${repo}`),
+          eq(repository.userId, user.id)
+        )
+      )
+      .limit(1);
+
+    if (!ownedRepo) {
+      throw new HTTPException(404, { message: "Repository not found" });
+    }
+
     const [secret] = await db
       .select()
       .from(userSecret)
@@ -43,8 +89,15 @@ export const issuesRoute = new Hono<AppEnv>().get(
 
     const pat = crypto.decrypt(secret.githubPatEnc);
     const octokit = createOctokit(pat);
-    const result = await checkForDuplicateIssue(octokit, owner, repo, title);
 
-    return c.json(result);
+    try {
+      const result = await checkForDuplicateIssue(octokit, owner, repo, title);
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof GitHubApiError) {
+        rethrowAsHttpException(err);
+      }
+      throw err;
+    }
   }
 );

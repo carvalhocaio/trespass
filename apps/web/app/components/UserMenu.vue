@@ -9,7 +9,7 @@ import {
 import { toast } from "vue-sonner";
 
 const { $authClient } = useNuxtApp();
-const session = $authClient.useSession();
+const { session } = await useAuthSession();
 
 async function signOut() {
   await $authClient.signOut({
@@ -28,13 +28,8 @@ async function signOut() {
 
 <template>
   <div>
-    <div
-      v-if="session.isPending"
-      class="h-8 w-24 rounded bg-secondary animate-pulse"
-    />
-
     <Button
-      v-else-if="!session.data"
+      v-if="!session"
       variant="outline"
       size="sm"
       as-child
@@ -55,16 +50,16 @@ async function signOut() {
         >
           <Avatar class="h-7 w-7">
             <AvatarImage
-              v-if="session.data.user.image"
-              :src="session.data.user.image"
-              :alt="session.data.user.name ?? 'User'"
+              v-if="session.user.image"
+              :src="session.user.image"
+              :alt="session.user.name ?? 'User'"
             />
             <AvatarFallback class="bg-primary/20 text-primary text-xs">
-              {{ (session.data.user.name ?? "U")[0]?.toUpperCase() }}
+              {{ (session.user.name ?? "U")[0]?.toUpperCase() }}
             </AvatarFallback>
           </Avatar>
           <span class="hidden sm:inline text-sm font-medium">
-            {{ session.data.user.name ?? session.data.user.email }}
+            {{ session.user.name ?? session.user.email }}
           </span>
         </Button>
       </DropdownMenuTrigger>
@@ -72,11 +67,9 @@ async function signOut() {
       <DropdownMenuContent align="end" class="w-48">
         <DropdownMenuLabel class="font-normal">
           <div class="flex flex-col gap-0.5">
-            <span class="font-medium text-sm"
-              >{{ session.data.user.name }}</span
-            >
+            <span class="font-medium text-sm">{{ session.user.name }}</span>
             <span class="text-xs text-muted-foreground truncate"
-              >{{ session.data.user.email }}</span
+              >{{ session.user.email }}</span
             >
           </div>
         </DropdownMenuLabel>

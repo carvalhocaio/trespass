@@ -1,0 +1,1 @@
+ALTER TABLE "scan" ADD COLUMN "include_llm" boolean DEFAULT false NOT NULL;

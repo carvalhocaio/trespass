@@ -8,6 +8,20 @@
       "when": 1781751447716,
       "tag": "0000_worried_drax",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1789156763836,
+      "tag": "0001_cheerful_tyger_tiger",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1789168770291,
+      "tag": "0002_square_adam_warlock",
+      "breakpoints": true
     }
   ]
 }

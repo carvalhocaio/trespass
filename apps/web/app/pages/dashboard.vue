@@ -16,11 +16,9 @@ useHead({ title: "Dashboard — Trespass" });
 
 definePageMeta({ middleware: ["auth"] });
 
-const { $authClient } = useNuxtApp();
-const config = useRuntimeConfig();
-const session = $authClient.useSession();
-
-const BASE = config.public.serverUrl;
+const { session } = await useAuthSession();
+const { apiFetch } = useApi();
+const { hasLlmKey, llmModel, loadLlmStatus } = useLlmStatus();
 
 interface ScanSummary {
   critical: number;
@@ -50,8 +48,6 @@ const loadingRepos = ref(true);
 const syncing = ref(false);
 const scanningId = ref<string | null>(null);
 
-const hasLlm = ref(false);
-const llmModel = ref<string | null>(null);
 const pendingScanRepo = ref<Repo | null>(null);
 const scanDialogOpen = ref(false);
 
@@ -65,9 +61,7 @@ const filteredRepos = computed(() => {
 
 async function fetchRepos() {
   try {
-    const res = await $fetch<Repo[]>(`${BASE}/api/repos`, {
-      credentials: "include",
-    });
+    const res = await apiFetch<Repo[]>("/api/repos");
     repos.value = res ?? [];
   } catch {
     toast.error("Failed to load repositories");
@@ -79,10 +73,7 @@ async function fetchRepos() {
 async function syncRepos() {
   syncing.value = true;
   try {
-    await $fetch(`${BASE}/api/repos/sync`, {
-      method: "POST",
-      credentials: "include",
-    });
+    await apiFetch("/api/repos/sync", { method: "POST" });
     toast.success("Repositories synced");
     await fetchRepos();
   } catch {
@@ -95,7 +86,7 @@ async function syncRepos() {
 }
 
 function startScan(repo: Repo) {
-  if (!hasLlm.value) {
+  if (!hasLlmKey.value) {
     executeScan(repo, false);
     return;
   }
@@ -103,38 +94,20 @@ function startScan(repo: Repo) {
   scanDialogOpen.value = true;
 }
 
+const { startScan: startScanRequest } = useStartScan();
+
 async function executeScan(repo: Repo, withLlm: boolean) {
   scanningId.value = repo.id;
   scanDialogOpen.value = false;
-  try {
-    const res = await $fetch<{ scan: { id: string } }>(`${BASE}/api/scans`, {
-      method: "POST",
-      body: { repoId: repo.id, includeLlm: withLlm },
-      credentials: "include",
-    });
-    navigateTo(`/scans/${res.scan.id}`);
-  } catch {
-    toast.error("Failed to start scan");
+  const ok = await startScanRequest(repo.id, withLlm);
+  if (!ok) {
     scanningId.value = null;
-  }
-}
-
-async function fetchSecretStatus() {
-  try {
-    const status = await $fetch<{
-      hasLlmKey: boolean;
-      llmModel: string | null;
-    }>(`${BASE}/api/me/secrets/status`, { credentials: "include" });
-    hasLlm.value = status.hasLlmKey;
-    llmModel.value = status.llmModel;
-  } catch {
-    // non-critical — scan still works without LLM flag
   }
 }
 
 onMounted(() => {
   fetchRepos();
-  fetchSecretStatus();
+  loadLlmStatus();
 });
 
 function severityColor(s: string) {
@@ -159,7 +132,7 @@ function severityColor(s: string) {
         <h1 class="text-2xl font-bold font-mono text-foreground">Dashboard</h1>
         <p class="text-sm text-muted-foreground mt-0.5">
           Welcome back,
-          <span class="text-foreground">{{ session.data?.user.name }}</span>
+          <span class="text-foreground">{{ session?.user.name }}</span>
         </p>
       </div>
       <div class="flex gap-2 w-full sm:w-auto">

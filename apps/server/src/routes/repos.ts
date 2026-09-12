@@ -22,7 +22,7 @@ export const reposRoute = new Hono<AppEnv>()
       .select()
       .from(repository)
       .where(eq(repository.userId, user.id))
-      .orderBy(repository.updatedAt);
+      .orderBy(desc(repository.updatedAt));
 
     if (repos.length === 0) {
       return c.json([]);

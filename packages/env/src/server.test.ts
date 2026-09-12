@@ -80,6 +80,26 @@ describe("env/server", () => {
     ).rejects.toThrow(INVALID_ENV_ERROR);
   });
 
+  it("throws when SECRET_ENCRYPTION_KEY is 64 non-hex chars", async () => {
+    // 64 chars long but not decodable as 32 bytes — the length check alone
+    // used to let this through and yield an undersized AES key.
+    await expect(
+      loadServerEnv({ SECRET_ENCRYPTION_KEY: "z".repeat(64) })
+    ).rejects.toThrow(INVALID_ENV_ERROR);
+  });
+
+  it("throws when SECRET_ENCRYPTION_KEY mixes hex with one non-hex char", async () => {
+    await expect(
+      loadServerEnv({ SECRET_ENCRYPTION_KEY: `${"a".repeat(63)}g` })
+    ).rejects.toThrow(INVALID_ENV_ERROR);
+  });
+
+  it("accepts an uppercase hex SECRET_ENCRYPTION_KEY", async () => {
+    const key = "ABCDEF01".repeat(8);
+    const { env } = await loadServerEnv({ SECRET_ENCRYPTION_KEY: key });
+    expect(env.SECRET_ENCRYPTION_KEY).toBe(key);
+  });
+
   it("throws when a required GitHub credential is missing", async () => {
     await expect(
       loadServerEnv({ GITHUB_CLIENT_ID: undefined })

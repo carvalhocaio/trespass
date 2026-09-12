@@ -4,10 +4,10 @@ import { Github, Lock, Shield } from "lucide-vue-next";
 useHead({ title: "Sign In — Trespass" });
 
 const { $authClient } = useNuxtApp();
-const session = $authClient.useSession();
+const { session } = await useAuthSession();
 
 watchEffect(() => {
-  if (!session?.value.isPending && session?.value.data) {
+  if (session.value) {
     navigateTo("/dashboard", { replace: true });
   }
 });

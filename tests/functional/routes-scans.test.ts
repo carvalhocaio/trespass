@@ -49,6 +49,12 @@ vi.mock("@trespass/db", () => ({
   createDb: vi.fn(() => dbHolder.db),
 }));
 
+const loggerSpies = vi.hoisted(() => ({ error: vi.fn(), fatal: vi.fn() }));
+
+vi.mock("@server/lib/logger", () => ({
+  logger: { error: loggerSpies.error, fatal: loggerSpies.fatal },
+}));
+
 const flushMacrotask = () =>
   new Promise<void>((resolve) => {
     setImmediate(resolve);
@@ -348,5 +354,80 @@ describe("functional: /api/scans", () => {
     expect(await res.json()).toEqual({ scan: newScan });
     await flushMacrotask();
     expect(scannerSpies.runScan).toHaveBeenCalled();
+  });
+
+  it("POST / logs a redacted reason when the background scan rejects", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [{ id: "scan-new", status: "queued" }],
+    });
+    scannerSpies.runScan.mockRejectedValue(
+      new Error(`worker died using ghp_${"a".repeat(36)}`)
+    );
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(201);
+    await flushMacrotask();
+    await flushMacrotask();
+    expect(loggerSpies.error).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "worker died using [redacted]" }),
+      "background scan failed"
+    );
+  });
+
+  it("POST / runs the quota checks and the insert in one transaction", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], [secret]],
+      insertReturning: [{ id: "scan-new", status: "queued" }],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(201);
+    expect(dbHolder.db.transaction).toHaveBeenCalledTimes(1);
+    // Advisory lock taken before the quota check that precedes the insert
+    expect(dbHolder.db.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("POST / propagates a non-quota error raised inside the transaction", async () => {
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/repo",
+      defaultBranch: "main",
+    };
+    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
+    dbHolder.db = createDbMock({ selectResults: [[repo], [secret]] });
+    // The advisory lock itself is the first thing the transaction does —
+    // rejecting it simulates an infra failure unrelated to quotas.
+    dbHolder.db.execute.mockRejectedValueOnce(new Error("db unavailable"));
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(500);
   });
 });

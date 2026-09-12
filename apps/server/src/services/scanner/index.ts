@@ -3,6 +3,7 @@ import { finding, scan } from "@trespass/db/schema/app";
 import type { TreeEntry } from "@trespass/github";
 import {
   createOctokit,
+  GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
@@ -11,6 +12,8 @@ import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 
+import { logger } from "../../lib/logger";
+import { toRedactedMessage } from "../../lib/redact";
 import { auditDependencies } from "./deps-auditor";
 import type { LlmConfig } from "./llm-reviewer";
 import { reviewFileWithLlm } from "./llm-reviewer";
@@ -197,12 +200,24 @@ async function scanCodeFile(
   filePath: string,
   input: ScanInput
 ): Promise<{ content: string; hasFindings: boolean } | null> {
-  const content = await getFileContent(
-    octokit,
-    input.owner,
-    input.repoName,
-    filePath
-  );
+  let content: string | null;
+  try {
+    content = await getFileContent(
+      octokit,
+      input.owner,
+      input.repoName,
+      filePath
+    );
+  } catch (err) {
+    if (!(err instanceof GitHubApiError)) {
+      throw err;
+    }
+    logger.warn(
+      { scanId: input.scanId, file: filePath, reason: toRedactedMessage(err) },
+      "skipping unreadable file"
+    );
+    return null;
+  }
   if (!content) {
     return null;
   }
@@ -516,7 +531,9 @@ export async function runScan(input: ScanInput): Promise<void> {
     if (err instanceof ScanCancelledError) {
       return;
     }
-    const message = err instanceof Error ? err.message : String(err);
+    // Upstream messages (GitHub, LLM providers) can echo back a credential —
+    // redact before it reaches the DB, since GET /api/scans/:id serves it.
+    const message = toRedactedMessage(err);
     await db
       .update(scan)
       .set({ status: "error", finishedAt: new Date(), error: message })

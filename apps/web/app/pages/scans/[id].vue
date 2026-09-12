@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Clock,
   Code2,
@@ -13,33 +12,31 @@ import {
   Loader2,
   Package,
   Play,
-  Shield,
   Sparkles,
   Square,
 } from "lucide-vue-next";
 import { toast } from "vue-sonner";
 
+import type { IssueFinding } from "@/lib/github-issue";
+import { buildIssueUrl, findingContainsSecret } from "@/lib/github-issue";
+
 useHead({ title: "Scan Results — Trespass" });
 definePageMeta({ middleware: ["auth"] });
 
 const route = useRoute();
-const config = useRuntimeConfig();
-const BASE = config.public.serverUrl;
+const { apiFetch } = useApi();
+
+const POLL_INTERVAL_MS = 3000;
+const ELAPSED_TICK_MS = 1000;
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
-type Category = "secret" | "dependency" | "sast" | "llm";
+type Category = IssueFinding["category"];
 
-interface Finding {
-  category: Category;
-  description: string;
-  file: string | null;
+interface Finding extends IssueFinding {
   id: string;
-  line: number | null;
   llmEnriched: boolean;
   remediation: string;
   severity: Severity;
-  snippet: string | null;
-  title: string;
 }
 
 interface ScanSummary {
@@ -73,6 +70,7 @@ interface Scan {
 }
 
 const notif = useNotification();
+const { hasLlmKey, llmModel, loadLlmStatus } = useLlmStatus();
 
 const scan = ref<Scan | null>(null);
 const findings = ref<Finding[]>([]);
@@ -80,7 +78,6 @@ const loading = ref(true);
 const expandedId = ref<string | null>(null);
 const now = ref(Date.now());
 
-let pollInterval: ReturnType<typeof setInterval> | null = null;
 let tickInterval: ReturnType<typeof setInterval> | null = null;
 
 function notifyScanFinished(s: Scan): void {
@@ -99,65 +96,61 @@ function notifyScanFinished(s: Scan): void {
   }
 }
 
-async function fetchScan() {
-  try {
-    const res = await $fetch<{ scan: Scan; findings: Finding[] }>(
-      `${BASE}/api/scans/${route.params.id}`,
-      { credentials: "include" }
-    );
-    scan.value = res.scan;
-    findings.value = res.findings;
-
-    const finished =
-      res.scan.status === "done" ||
-      res.scan.status === "error" ||
-      res.scan.status === "cancelled";
-    if (finished && pollInterval) {
-      clearInterval(pollInterval);
-      pollInterval = null;
-      notifyScanFinished(res.scan);
-    }
-  } catch {
-    /* ignore polling errors */
-  } finally {
-    loading.value = false;
-  }
+function isFinished(status: Scan["status"]): boolean {
+  return status === "done" || status === "error" || status === "cancelled";
 }
+
+/** Loads the scan and its findings. Resolves `true` once the scan is over. */
+async function loadScan(): Promise<boolean> {
+  const res = await apiFetch<{ scan: Scan; findings: Finding[] }>(
+    `/api/scans/${route.params.id}`
+  );
+  scan.value = res.scan;
+  findings.value = res.findings;
+  return isFinished(res.scan.status);
+}
+
+const polling = useScanPolling({
+  intervalMs: POLL_INTERVAL_MS,
+  poll: async () => {
+    const finished = await loadScan();
+    if (finished && scan.value) {
+      notifyScanFinished(scan.value);
+    }
+    return finished;
+  },
+});
 
 onMounted(async () => {
   tickInterval = setInterval(() => {
     now.value = Date.now();
-  }, 1000);
-  await fetchScan();
-  if (scan.value?.status === "queued" || scan.value?.status === "running") {
-    pollInterval = setInterval(fetchScan, 3000);
-    await notif.requestPermission();
-  }
+  }, ELAPSED_TICK_MS);
+
   try {
-    const status = await $fetch<{
-      hasLlmKey: boolean;
-      llmModel: string | null;
-    }>(`${BASE}/api/me/secrets/status`, { credentials: "include" });
-    hasLlm.value = status.hasLlmKey;
-    llmModel.value = status.llmModel;
+    const finished = await loadScan();
+    if (!finished) {
+      polling.start();
+      await notif.requestPermission();
+    }
   } catch {
-    // non-critical
+    toast.error("Failed to load scan");
+  } finally {
+    loading.value = false;
   }
+
+  await loadLlmStatus();
 });
 
 onUnmounted(() => {
-  if (pollInterval) {
-    clearInterval(pollInterval);
-  }
+  polling.stop();
   if (tickInterval) {
     clearInterval(tickInterval);
+    tickInterval = null;
   }
 });
 
 const rescanning = ref(false);
 const stopping = ref(false);
-const hasLlm = ref(false);
-const llmModel = ref<string | null>(null);
 const rescanDialogOpen = ref(false);
 
 async function stopScan() {
@@ -166,16 +159,14 @@ async function stopScan() {
   }
   stopping.value = true;
   try {
-    await $fetch(`${BASE}/api/scans/${scan.value.id}`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-    if (pollInterval) {
-      clearInterval(pollInterval);
-      pollInterval = null;
-    }
-    await fetchScan();
+    await apiFetch(`/api/scans/${scan.value.id}`, { method: "DELETE" });
+    polling.stop();
     toast.success("Scan stopped");
+    // The scan was already cancelled server-side — a refresh failure here
+    // must not be reported as "failed to stop scan".
+    await loadScan().catch(() => {
+      /* the header will pick up the latest state on next mount */
+    });
   } catch {
     toast.error("Failed to stop scan");
   } finally {
@@ -187,12 +178,14 @@ function rescan() {
   if (!scan.value) {
     return;
   }
-  if (!hasLlm.value) {
+  if (!hasLlmKey.value) {
     executeRescan(false);
     return;
   }
   rescanDialogOpen.value = true;
 }
+
+const { startScan } = useStartScan();
 
 async function executeRescan(withLlm: boolean) {
   if (!scan.value) {
@@ -200,57 +193,37 @@ async function executeRescan(withLlm: boolean) {
   }
   rescanning.value = true;
   rescanDialogOpen.value = false;
-  try {
-    const res = await $fetch<{ scan: { id: string } }>(`${BASE}/api/scans`, {
-      method: "POST",
-      body: { repoId: scan.value.repoId, includeLlm: withLlm },
-      credentials: "include",
-    });
-    navigateTo(`/scans/${res.scan.id}`);
-  } catch {
+  const ok = await startScan(scan.value.repoId, withLlm);
+  if (!ok) {
     rescanning.value = false;
   }
 }
 
-function buildIssueUrl(f: Finding, repo: string, title: string): string {
-  const lines: (string | null)[] = [
-    `## 🔒 Security Finding: ${f.title}`,
-    "",
-    `**Severity:** \`${f.severity.toUpperCase()}\`  `,
-    `**Category:** ${f.category}  `,
-    f.file ? `**File:** \`${f.file}${f.line ? `:${f.line}` : ""}\`` : null,
-    "",
-    "### Description",
-    f.description,
-  ];
+const issueFinding = ref<Finding | null>(null);
+const issueDialogOpen = ref(false);
 
-  if (f.snippet) {
-    lines.push("", "### Code", "```", f.snippet, "```");
-  }
+const issueRevealsSecret = computed(() =>
+  issueFinding.value ? findingContainsSecret(issueFinding.value) : false
+);
 
-  lines.push(
-    "",
-    "### Remediation",
-    f.remediation ?? "See finding description.",
-    "",
-    "---",
-    "*Reported by [Trespass](https://github.com/carvalhocaio/trespass) security scanner*"
-  );
-
-  const body = lines.filter((l) => l !== null).join("\n");
-  return `https://github.com/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-}
-
-function proceedToGitHub(f: Finding, repo: string, title: string) {
-  window.open(buildIssueUrl(f, repo, title), "_blank", "noopener,noreferrer");
-}
-
-function openIssue(f: Finding) {
-  const repo = scan.value?.repo.fullName;
-  if (!repo) {
+/** Asks for confirmation first — the issue is published publicly. */
+function openIssue(finding: Finding): void {
+  if (!scan.value) {
     return;
   }
-  proceedToGitHub(f, repo, `[Security] ${f.title}`);
+  issueFinding.value = finding;
+  issueDialogOpen.value = true;
+}
+
+function publishIssue(): void {
+  const finding = issueFinding.value;
+  const repo = scan.value?.repo.fullName;
+  issueDialogOpen.value = false;
+  if (!(finding && repo)) {
+    return;
+  }
+  const url = buildIssueUrl(finding, repo, `[Security] ${finding.title}`);
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 const severityOrder: Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -701,7 +674,31 @@ function elapsed(
         </div>
       </div>
     </template>
+
+    <!-- Error state -->
+    <div
+      v-else
+      class="p-4 rounded-xl border border-destructive/30 bg-destructive/10"
+    >
+      <p class="text-sm font-medium text-destructive flex items-center gap-2">
+        <AlertTriangle class="h-4 w-4" />
+        Could not load this scan
+      </p>
+      <p class="text-xs text-muted-foreground mt-1">
+        It may have been removed, or your session expired. Go back to the
+        dashboard and try again.
+      </p>
+    </div>
   </div>
+
+  <PublishIssueDialog
+    :open="issueDialogOpen"
+    :repo-full-name="scan?.repo.fullName ?? ''"
+    :finding-title="issueFinding?.title ?? ''"
+    :contains-secret="issueRevealsSecret"
+    @update:open="issueDialogOpen = $event"
+    @confirm="publishIssue"
+  />
 
   <ScanLlmDialog
     :open="rescanDialogOpen"

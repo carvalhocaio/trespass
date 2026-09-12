@@ -112,6 +112,9 @@ export const scan = pgTable(
       .notNull()
       .references(() => repository.id, { onDelete: "cascade" }),
     status: scanStatusEnum("status").default("queued").notNull(),
+    // Set at creation time from the request — lets the daily LLM quota query
+    // filter to LLM-enriched scans instead of counting every scan.
+    includeLlm: boolean("include_llm").default(false).notNull(),
     progress:
       jsonb("progress").$type<
         {
@@ -178,6 +181,7 @@ export const finding = pgTable(
   },
   (table) => [
     index("finding_scanId_idx").on(table.scanId),
+    index("finding_repoId_idx").on(table.repoId),
     index("finding_userId_idx").on(table.userId),
     index("finding_severity_idx").on(table.severity),
   ]

@@ -1,7 +1,6 @@
-export default defineNuxtRouteMiddleware(async (to) => {
+export default defineNuxtRouteMiddleware(async () => {
   try {
-    const { $authClient } = useNuxtApp();
-    const { data: session } = await $authClient.useSession(useFetch);
+    const { session } = await useAuthSession();
 
     if (!session.value) {
       return navigateTo("/login");
