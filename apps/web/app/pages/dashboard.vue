@@ -289,7 +289,7 @@ function severityColor(s: string) {
                     repo.lastScan.summary.high === 0 &&
                     repo.lastScan.summary.medium === 0
                   "
-                  class="text-primary"
+                  class="text-green-400"
                 >
                   Clean
                 </span>
@@ -304,7 +304,7 @@ function severityColor(s: string) {
               </Button>
             </template>
             <template v-else-if="repo.lastScan?.status === 'running'">
-              <span class="text-xs text-primary font-mono animate-pulse"
+              <span class="text-xs text-blue-400 font-mono animate-pulse"
                 >Scanning...</span
               >
               <Button

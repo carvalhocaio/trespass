@@ -5,7 +5,7 @@ import { Toaster } from "vue-sonner";
 <template>
   <NuxtAnnouncer />
   <NuxtRouteAnnouncer />
-  <NuxtLoadingIndicator color="#22c55e" />
+  <NuxtLoadingIndicator color="#ea1f2f" />
   <NuxtLayout>
     <NuxtPage />
   </NuxtLayout>

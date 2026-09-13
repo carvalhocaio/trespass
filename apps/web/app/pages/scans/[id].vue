@@ -423,7 +423,7 @@ function elapsed(
               <span class="shrink-0 w-3.5 text-center mt-px">
                 <Loader2
                   v-if="step.status === 'running'"
-                  class="h-3 w-3 animate-spin text-primary inline"
+                  class="h-3 w-3 animate-spin text-blue-400 inline"
                 />
                 <CheckCircle2
                   v-else-if="step.status === 'done'"
@@ -444,7 +444,7 @@ function elapsed(
                 >
                 <span
                   v-if="step.status === 'running'"
-                  class="inline-block w-1.5 h-3 bg-primary/70 ml-0.5 animate-pulse align-middle"
+                  class="inline-block w-1.5 h-3 bg-blue-400/70 ml-0.5 animate-pulse align-middle"
                 />
               </span>
             </div>
@@ -543,9 +543,9 @@ function elapsed(
 
         <div
           v-else-if="scan.status === 'done'"
-          class="flex items-center gap-3 p-4 rounded-xl border border-primary/20 bg-primary/5"
+          class="flex items-center gap-3 p-4 rounded-xl border border-green-400/20 bg-green-400/5"
         >
-          <CheckCircle2 class="h-5 w-5 text-primary" />
+          <CheckCircle2 class="h-5 w-5 text-green-400" />
           <p class="text-sm font-medium text-foreground">
             No issues found — clean repository!
           </p>

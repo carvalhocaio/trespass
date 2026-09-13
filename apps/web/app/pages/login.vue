@@ -35,7 +35,7 @@ async function handleGithub() {
   <div class="min-h-[calc(100vh-3.5rem)] flex items-center justify-center px-4">
     <!-- Radial glow -->
     <div
-      class="absolute inset-0 bg-[radial-gradient(ellipse_50%_35%_at_50%_50%,oklch(0.69_0.185_147/0.07),transparent)] pointer-events-none"
+      class="absolute inset-0 bg-[radial-gradient(ellipse_50%_35%_at_50%_50%,oklch(0.60_0.23_25/0.07),transparent)] pointer-events-none"
     />
 
     <div class="w-full max-w-xs relative flex flex-col items-center gap-6">

@@ -294,7 +294,7 @@ useHead({ title: "About — Trespass" });
             </p>
             <ul class="space-y-1 text-muted-foreground">
               <li class="flex gap-1.5">
-                <span class="text-destructive">·</span>
+                <span class="text-red-400">·</span>
                 Critical — score ≥ 9.0
               </li>
               <li class="flex gap-1.5">

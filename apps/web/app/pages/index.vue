@@ -89,7 +89,7 @@ const steps = [
       />
       <!-- Radial glow center -->
       <div
-        class="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,oklch(0.69_0.185_147/0.12),transparent)]"
+        class="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,oklch(0.60_0.23_25/0.12),transparent)]"
       />
 
       <div class="relative container mx-auto px-4 py-28 text-center">
@@ -198,13 +198,13 @@ const steps = [
             <div class="p-4 font-mono text-xs text-left space-y-1.5">
               <p class="text-muted-foreground">$ trespass scan .</p>
               <p>
-                <span class="text-primary">✓</span>
+                <span class="text-green-400">✓</span>
                 <span class="text-muted-foreground ml-2"
                   >Fetching file tree... 214 files</span
                 >
               </p>
               <p>
-                <span class="text-primary">✓</span>
+                <span class="text-green-400">✓</span>
                 <span class="text-muted-foreground ml-2"
                   >Auditing dependencies... 127 packages</span
                 >

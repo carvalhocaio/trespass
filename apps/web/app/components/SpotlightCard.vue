@@ -27,7 +27,7 @@ function onMouseMove(e: MouseEvent) {
       class="pointer-events-none absolute inset-0 transition-opacity duration-300 rounded-xl"
       :style="{
         opacity: isHovering ? 1 : 0,
-        background: `radial-gradient(350px circle at ${mouseX}px ${mouseY}px, oklch(0.69 0.185 147 / 0.07), transparent 80%)`,
+        background: `radial-gradient(350px circle at ${mouseX}px ${mouseY}px, oklch(0.60 0.23 25 / 0.07), transparent 80%)`,
       }"
     />
     <slot />

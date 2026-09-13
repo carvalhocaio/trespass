@@ -128,7 +128,7 @@ onMounted(fetchStatus);
         <CardContent class="space-y-3">
           <div
             v-if="status?.hasPat"
-            class="flex items-center gap-2 p-2.5 rounded-md bg-primary/10 border border-primary/20 text-primary text-xs font-mono"
+            class="flex items-center gap-2 p-2.5 rounded-md bg-green-400/5 border border-green-400/20 text-green-400 text-xs font-mono"
           >
             <Lock class="h-3.5 w-3.5" />
             PAT configured — enter a new one to replace it
@@ -182,7 +182,7 @@ onMounted(fetchStatus);
         <CardContent class="space-y-4">
           <div
             v-if="status?.hasLlmKey"
-            class="flex items-center gap-2 p-2.5 rounded-md bg-primary/10 border border-primary/20 text-primary text-xs font-mono"
+            class="flex items-center gap-2 p-2.5 rounded-md bg-green-400/5 border border-green-400/20 text-green-400 text-xs font-mono"
           >
             <Lock class="h-3.5 w-3.5" />
             LLM key configured ({{ status.llmProvider }}
