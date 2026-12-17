@@ -313,6 +313,118 @@ describe("auditDependencies", () => {
     const [finding] = await auditDependencies(manifests);
     expect(finding?.packageName).toBe("django");
     expect(finding?.ecosystem).toBe("python");
+    expect(finding?.manifestPath).toBe("requirements.txt");
     expect(finding?.severity).toBe("medium");
+  });
+
+  it("hydrates minimal querybatch vulnerabilities via /v1/vulns/{id} and parses CVSS vectors", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.endsWith("/querybatch")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            results: [
+              { vulns: [{ id: "GHSA-hydrated-1" }] },
+              { vulns: [{ id: "GHSA-hydrated-1" }] },
+            ],
+          }),
+        });
+      }
+      if (url.endsWith("/vulns/GHSA-hydrated-1")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            id: "GHSA-hydrated-1",
+            summary: "Remote code execution via template",
+            details: "Full hydrated details.",
+            aliases: ["CVE-2025-9999"],
+            severity: [
+              {
+                type: "CVSS_V3",
+                score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              },
+            ],
+            affected: [
+              { ranges: [{ type: "SEMVER", events: [{ fixed: "2.0.1" }] }] },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const manifests = [
+      {
+        type: "npm" as const,
+        path: "pnpm-lock.yaml",
+        content:
+          "packages:\n  /pkg-a@1.0.0:\n    resolution: {}\n  /pkg-b@1.0.0:\n    resolution: {}\n",
+      },
+    ];
+
+    const findings = await auditDependencies(manifests);
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toMatchObject({
+      severity: "critical",
+      cveId: "CVE-2025-9999",
+      fixedIn: "2.0.1",
+      manifestPath: "pnpm-lock.yaml",
+      title: "Remote code execution via template",
+    });
+    // Hydration is deduplicated across duplicate vuln IDs
+    const vulnCalls = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes("/v1/vulns/")
+    );
+    expect(vulnCalls).toHaveLength(1);
+  });
+
+  it("falls back to database_specific.severity and survives hydration failures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/querybatch")) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              results: [
+                {
+                  vulns: [
+                    {
+                      id: "GHSA-db-spec",
+                      summary: "Moderate issue",
+                      database_specific: { severity: "MODERATE" },
+                    },
+                    { id: "GHSA-network-err" },
+                    { id: "GHSA-http-err" },
+                  ],
+                },
+              ],
+            }),
+          });
+        }
+        if (url.endsWith("/vulns/GHSA-network-err")) {
+          return Promise.reject(new Error("timeout"));
+        }
+        return Promise.resolve({ ok: false, status: 503 });
+      })
+    );
+
+    const findings = await auditDependencies([
+      {
+        type: "go" as const,
+        path: "services/api/go.mod",
+        content: "require github.com/acme/lib v1.0.0\n",
+      },
+    ]);
+
+    expect(findings).toHaveLength(3);
+    expect(findings[0]).toMatchObject({
+      ecosystem: "go",
+      manifestPath: "services/api/go.mod",
+      severity: "medium",
+    });
+    expect(findings[1]?.severity).toBe("low");
+    expect(findings[2]?.severity).toBe("low");
   });
 });

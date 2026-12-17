@@ -9,6 +9,10 @@ const JSON_HEADERS = { "content-type": "application/json" };
 const THIRTY_ONE_MINUTES_MS = 31 * 60 * 1000;
 const TWENTY_NINE_MINUTES_MS = 29 * 60 * 1000;
 
+const authSpies = vi.hoisted(() => ({
+  getAccessToken: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@trespass/auth", () => ({
   auth: {
     handler: vi.fn(),
@@ -17,6 +21,7 @@ vi.mock("@trespass/auth", () => ({
         user: MOCK_USER,
         session: MOCK_SESSION,
       }),
+      getAccessToken: authSpies.getAccessToken,
     },
   },
 }));
@@ -70,6 +75,7 @@ describe("functional: /api/scans", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authSpies.getAccessToken.mockResolvedValue(null);
     scannerSpies.runScan.mockReset();
     scannerSpies.runScan.mockResolvedValue(undefined);
     dbHolder.db = createDbMock();
@@ -213,11 +219,12 @@ describe("functional: /api/scans", () => {
     expect(res.status).toBe(404);
   });
 
-  it("POST / returns 422 when the GitHub PAT is not configured", async () => {
+  it("POST / returns 422 when neither PAT nor OAuth token is available", async () => {
     const repo = {
       id: "repo-1",
       fullName: "owner/repo",
       defaultBranch: "main",
+      isPrivate: false,
     };
     dbHolder.db = createDbMock({
       selectResults: [[repo], [{ llmProvider: null }]],
@@ -230,6 +237,59 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(422);
+  });
+
+  it("POST / returns 422 when scanning a private repo without a PAT", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/private-repo",
+      defaultBranch: "main",
+      isPrivate: true,
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], []],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1" }),
+    });
+
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(
+      "Private repositories require a GitHub PAT"
+    );
+  });
+
+  it("POST / scans a public repo via OAuth fallback when PAT is absent", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
+    const repo = {
+      id: "repo-1",
+      fullName: "owner/public-repo",
+      defaultBranch: "main",
+      isPrivate: false,
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [[repo], []],
+      insertReturning: [{ id: "scan-oauth", status: "queued" }],
+    });
+
+    const res = await app.request("/api/scans", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ repoId: "repo-1", includeLlm: true }),
+    });
+
+    expect(res.status).toBe(201);
+    await flushMacrotask();
+    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pat: "gho_oauth",
+        llmConfig: null,
+      })
+    );
   });
 
   it("POST / passes an LLM config when opted in with full secret", async () => {

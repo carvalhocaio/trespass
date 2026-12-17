@@ -84,7 +84,13 @@ export function createDbMock(config: DbMockConfig = {}) {
 
   // The transaction callback receives the same client, so `selectResults` is
   // consumed as one continuous queue across the whole request.
-  const client = { select, insert, update, execute };
+  const client = {
+    select,
+    selectDistinctOn: select,
+    insert,
+    update,
+    execute,
+  };
   const transaction = vi.fn((run: (tx: typeof client) => unknown) =>
     run(client)
   );

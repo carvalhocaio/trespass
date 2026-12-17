@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { Toaster } from "vue-sonner";
+import "vue-sonner/style.css";
+import { Toaster } from "@/components/ui/sonner";
+
+const colorMode = useColorMode();
+const toasterTheme = computed(() =>
+  colorMode.value === "light" ? "light" : "dark"
+);
 </script>
 
 <template>
   <NuxtAnnouncer />
   <NuxtRouteAnnouncer />
-  <NuxtLoadingIndicator color="#ea1f2f" />
+  <NuxtLoadingIndicator color="#2dd4bf" />
   <NuxtLayout>
     <NuxtPage />
   </NuxtLayout>
   <ClientOnly>
-    <Toaster position="bottom-right" rich-colors />
+    <Toaster position="bottom-right" :theme="toasterTheme" />
   </ClientOnly>
 </template>

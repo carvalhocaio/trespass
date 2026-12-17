@@ -1,6 +1,7 @@
 import {
   type LlmConfig,
   reviewFileWithLlm,
+  testLlmConfig,
 } from "@server/services/scanner/llm-reviewer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -478,5 +479,41 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     expect(result.error).toBe("network cable unplugged");
     expect(result.findings).toEqual([]);
+  });
+});
+
+describe("testLlmConfig", () => {
+  it("validates openai, anthropic, and google providers and throws on HTTP error", async () => {
+    const fetchMock = stubFetch({ id: "ok" });
+
+    await expect(testLlmConfig(OPENAI_CONFIG)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.openai.com/v1/models/gpt-4o-mini",
+      expect.objectContaining({
+        headers: { Authorization: "Bearer test-key" },
+      })
+    );
+
+    await expect(testLlmConfig(ANTHROPIC_CONFIG)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.anthropic.com/v1/messages",
+      expect.objectContaining({ method: "POST" })
+    );
+
+    await expect(testLlmConfig(GOOGLE_CONFIG)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash",
+      expect.objectContaining({
+        headers: { "x-goog-api-key": "test-key" },
+      })
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    );
+    await expect(testLlmConfig(OPENAI_CONFIG)).rejects.toThrow(
+      "openai API error (HTTP 401)"
+    );
   });
 });

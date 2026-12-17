@@ -1,14 +1,18 @@
+import { gzipSync } from "node:zlib";
 import type { Octokit } from "@octokit/rest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkForDuplicateIssue,
   createOctokit,
+  detectManifestType,
+  downloadRepoArchive,
   GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
   listUserRepos,
 } from "./index";
+import { ArchiveLimitError } from "./tar";
 
 const octokitMock = vi.hoisted(() => {
   const octokitConstructor = vi.fn();
@@ -41,6 +45,7 @@ type FnMock = ReturnType<typeof vi.fn>;
 interface FakeOctokit {
   rest: {
     repos: {
+      downloadTarballArchive: FnMock;
       listForAuthenticatedUser: FnMock;
       getContent: FnMock;
     };
@@ -53,6 +58,7 @@ function makeOctokit(): FakeOctokit {
   return {
     rest: {
       repos: {
+        downloadTarballArchive: vi.fn(),
         listForAuthenticatedUser: vi.fn(),
         getContent: vi.fn(),
       },
@@ -211,7 +217,26 @@ describe("listUserRepos", () => {
     const result = await listUserRepos(asOctokit(fake));
 
     expect(fake.rest.repos.listForAuthenticatedUser).toHaveBeenCalledTimes(1);
+    expect(
+      fake.rest.repos.listForAuthenticatedUser.mock.calls[0][0]
+    ).toMatchObject({ visibility: "all" });
     expect(result).toEqual([]);
+  });
+
+  it("passes explicit visibility filter when requested", async () => {
+    const fake = makeOctokit();
+    fake.rest.repos.listForAuthenticatedUser.mockResolvedValueOnce({
+      data: [makeRawRepo({ private: false })],
+    });
+
+    const result = await listUserRepos(asOctokit(fake), {
+      visibility: "public",
+    });
+
+    expect(
+      fake.rest.repos.listForAuthenticatedUser.mock.calls[0][0]
+    ).toMatchObject({ visibility: "public" });
+    expect(result).toHaveLength(1);
   });
 });
 
@@ -361,6 +386,8 @@ describe("getPackageManifests", () => {
     "Pipfile",
     "pyproject.toml",
     "setup.py",
+    "uv.lock",
+    "poetry.lock",
     "go.mod",
     "go.sum",
     "Cargo.toml",
@@ -561,5 +588,85 @@ describe("checkForDuplicateIssue", () => {
     await expect(promise).rejects.toMatchObject({
       status: HTTP_STATUS_SERVER_ERROR,
     });
+  });
+});
+
+describe("detectManifestType", () => {
+  it("recognizes manifests at root and nested paths", () => {
+    expect(detectManifestType("package.json")).toBe("npm");
+    expect(detectManifestType("apps/web/pnpm-lock.yaml")).toBe("npm");
+    expect(detectManifestType("services/ml/uv.lock")).toBe("python");
+    expect(detectManifestType("services/ml/poetry.lock")).toBe("python");
+    expect(detectManifestType("cmd/api/go.mod")).toBe("go");
+    expect(detectManifestType("crates/core/Cargo.lock")).toBe("cargo");
+    expect(detectManifestType("src/index.ts")).toBeNull();
+  });
+});
+
+describe("downloadRepoArchive", () => {
+  function makeSingleFileTarGz(path: string, content: string): Buffer {
+    const header = Buffer.alloc(512, 0);
+    const body = Buffer.from(content, "utf8");
+    header.write(path, 0, 100, "utf8");
+    header.write(body.length.toString(8).padStart(11, "0"), 124, 11, "ascii");
+    header.write("0", 156, 1, "ascii");
+    const pad = (512 - (body.length % 512)) % 512;
+    return gzipSync(
+      Buffer.concat([header, body, Buffer.alloc(pad), Buffer.alloc(1024)])
+    );
+  }
+
+  it("extracts Buffer and ArrayBuffer payloads", async () => {
+    const gz = makeSingleFileTarGz("acme-repo-deadbeef/src/a.ts", "const a=1;");
+    const fake = makeOctokit();
+    fake.rest.repos.downloadTarballArchive
+      .mockResolvedValueOnce({ data: gz })
+      .mockResolvedValueOnce({
+        data: gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength),
+      });
+
+    const first = await downloadRepoArchive(
+      asOctokit(fake),
+      "acme",
+      "repo",
+      "main"
+    );
+    const second = await downloadRepoArchive(
+      asOctokit(fake),
+      "acme",
+      "repo",
+      "main"
+    );
+
+    expect(first.commitSha).toBe("deadbeef");
+    expect(first.files[0]?.path).toBe("src/a.ts");
+    expect(second.files[0]?.content).toBe("const a=1;");
+  });
+
+  it("throws GitHubApiError on unexpected payload types or API failures", async () => {
+    const fake = makeOctokit();
+    fake.rest.repos.downloadTarballArchive
+      .mockResolvedValueOnce({ data: "invalid-string" })
+      .mockRejectedValueOnce(httpError(HTTP_STATUS_UNAUTHORIZED, "Bad token"));
+
+    await expect(
+      downloadRepoArchive(asOctokit(fake), "acme", "repo", "main")
+    ).rejects.toBeInstanceOf(GitHubApiError);
+
+    await expect(
+      downloadRepoArchive(asOctokit(fake), "acme", "repo", "main")
+    ).rejects.toMatchObject({ status: HTTP_STATUS_UNAUTHORIZED });
+  });
+
+  it("rethrows ArchiveLimitError directly when limits are exceeded", async () => {
+    const gz = makeSingleFileTarGz("acme-repo-deadbeef/src/a.ts", "const a=1;");
+    const fake = makeOctokit();
+    fake.rest.repos.downloadTarballArchive.mockResolvedValueOnce({ data: gz });
+
+    await expect(
+      downloadRepoArchive(asOctokit(fake), "acme", "repo", "main", {
+        maxCompressedBytes: 1,
+      })
+    ).rejects.toBeInstanceOf(ArchiveLimitError);
   });
 });

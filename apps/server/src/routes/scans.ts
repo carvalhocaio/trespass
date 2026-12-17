@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { resolveGitHubToken } from "../lib/github-token";
 import { logger } from "../lib/logger";
 import { toRedactedMessage } from "../lib/redact";
 import { runScan } from "../services/scanner/index";
@@ -70,6 +71,7 @@ export const scansRoute = new Hono<AppEnv>()
         repo: {
           fullName: repository.fullName,
           htmlUrl: repository.htmlUrl,
+          defaultBranch: repository.defaultBranch,
         },
       })
       .from(scan)
@@ -185,25 +187,38 @@ export const scansRoute = new Hono<AppEnv>()
       throw new HTTPException(404, { message: "Repository not found" });
     }
 
-    // Load secrets
+    // Load secrets and resolve GitHub token (PAT preferred, OAuth fallback for public repos)
     const [secret] = await db
       .select()
       .from(userSecret)
       .where(eq(userSecret.userId, user.id))
       .limit(1);
 
-    if (!secret?.githubPatEnc) {
+    const resolved = await resolveGitHubToken(
+      secret,
+      user.id,
+      c.req.raw.headers
+    );
+    if (!resolved) {
       throw new HTTPException(422, {
-        message: "GitHub PAT not configured. Add it in Settings.",
+        message:
+          "No GitHub credentials available. Sign in with GitHub or configure a PAT in Settings.",
       });
     }
 
-    const pat = crypto.decrypt(secret.githubPatEnc);
+    if (repo.isPrivate && resolved.source !== "pat") {
+      throw new HTTPException(422, {
+        message:
+          "Private repositories require a GitHub PAT with repo scope. Add one in Settings.",
+      });
+    }
+
+    const pat = resolved.token;
 
     // Build optional LLM config — only if user opted in for this scan
     const llmConfig =
       parsed.data.includeLlm &&
-      secret.llmApiKeyEnc &&
+      secret?.llmApiKeyEnc &&
       secret.llmProvider &&
       secret.llmModel
         ? {

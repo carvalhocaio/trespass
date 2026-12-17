@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import {
-  AlertTriangle,
   ArrowRight,
-  Bug,
-  ChevronRight,
   Code2,
   Github,
-  Lock,
+  KeyRound,
   Package,
-  Shield,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from "lucide-vue-next";
@@ -19,7 +16,7 @@ useHead({
     {
       name: "description",
       content:
-        "Scan your GitHub repositories for secrets, CVEs, and code vulnerabilities before attackers find them first.",
+        "Scan your GitHub repositories for hardcoded secrets, vulnerable dependencies, SAST issues, and LLM prompt injection vectors.",
     },
   ],
 });
@@ -31,32 +28,32 @@ const { session } = await useAuthSession();
 
 const scanCategories = [
   {
-    icon: Lock,
+    icon: KeyRound,
+    index: "01",
     label: "Secrets Detection",
-    desc: "API keys, tokens, passwords, and credentials hardcoded in your source.",
-    color: "text-red-400",
-    bg: "bg-red-400/10",
+    desc: "API keys, tokens, PEM private keys, and connection strings — including secrets inside comments.",
+    tone: "var(--sev-critical)",
   },
   {
     icon: Package,
+    index: "02",
     label: "Dependency CVEs",
-    desc: "Known vulnerabilities in npm, PyPI, Go, and Cargo dependencies via OSV.dev.",
-    color: "text-orange-400",
-    bg: "bg-orange-400/10",
+    desc: "Hydrated OSV.dev advisories across npm, pnpm, yarn, Python, Go, and Rust lockfiles.",
+    tone: "var(--sev-high)",
   },
   {
     icon: Code2,
-    label: "SAST Patterns",
-    desc: "SQL injection, eval(), XSS vectors, command injection, and weak crypto.",
-    color: "text-yellow-400",
-    bg: "bg-yellow-400/10",
+    index: "03",
+    label: "SAST & LLM Vectors",
+    desc: "SQL injection, command execution, XSS, weak crypto, and OWASP LLM01 prompt injection.",
+    tone: "var(--sev-medium)",
   },
   {
     icon: Sparkles,
-    label: "LLM Code Review",
-    desc: "Optional AI-powered deep-dive on flagged files using your own API key.",
-    color: "text-primary",
-    bg: "bg-primary/10",
+    index: "04",
+    label: "AI Code Review",
+    desc: "Optional deep review on flagged and auth-critical files using your own encrypted API key.",
+    tone: "var(--primary)",
   },
 ];
 
@@ -64,191 +61,185 @@ const steps = [
   {
     n: "01",
     label: "Connect",
-    desc: "Log in with GitHub. Add a Personal Access Token to scan private repositories.",
+    desc: "Authenticate with GitHub OAuth. Optionally add a PAT for private repositories and lock-in AES-256-GCM encryption.",
   },
   {
     n: "02",
-    label: "Scan",
-    desc: "Select a repository and launch a scan. We analyze secrets, deps, and code patterns.",
+    label: "Inspect",
+    desc: "Trespass fetches the repository archive in one call, audits lockfiles via OSV.dev, and runs static + LLM layers.",
   },
   {
     n: "03",
-    label: "Fix",
-    desc: "Review findings sorted by severity. Each finding comes with a remediation guide.",
+    label: "Remediate",
+    desc: "Filter findings by severity or category, copy structured fix prompts for your agent, or open redacted GitHub issues.",
   },
 ];
 </script>
 
 <template>
   <div>
-    <!-- ── Hero ──────────────────────────────────────────────────────────────── -->
-    <section class="relative overflow-hidden">
-      <!-- Grid background -->
+    <!-- Hero -->
+    <section
+      class="relative overflow-hidden border-b border-border px-4 py-20 lg:py-28"
+    >
       <div
-        class="absolute inset-0 bg-[linear-gradient(to_right,oklch(0.22_0_0/0.5)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.22_0_0/0.5)_1px,transparent_1px)] bg-[size:40px_40px]"
-      />
-      <!-- Radial glow center -->
-      <div
-        class="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,oklch(0.60_0.23_25/0.12),transparent)]"
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_75%_45%_at_50%_-10%,color-mix(in_srgb,var(--primary)_10%,transparent),transparent)]"
       />
 
-      <div class="relative container mx-auto px-4 py-28 text-center">
-        <!-- Badge -->
+      <div class="container relative mx-auto max-w-5xl">
         <div
-          class="inline-flex items-center gap-2 mb-8 px-3 py-1 rounded-full border border-primary/30 bg-primary/5 text-primary text-xs font-mono"
+          class="grid grid-cols-1 items-end gap-10 lg:grid-cols-12 lg:gap-12"
         >
-          <span class="relative flex h-2 w-2">
-            <span
-              class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"
-            />
-            <span
-              class="relative inline-flex rounded-full h-2 w-2 bg-primary"
-            />
-          </span>
-          Open Source · Free Forever
-        </div>
-
-        <!-- Headline -->
-        <h1
-          class="text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight mb-6 leading-tight"
-        >
-          <span class="text-foreground">Find vulnerabilities</span>
-          <br>
-          <span class="text-primary font-mono">
-            <GlitchText text="before attackers do." />
-          </span>
-        </h1>
-
-        <p
-          class="text-lg text-muted-foreground max-w-2xl mx-auto mb-10 leading-relaxed"
-        >
-          Trespass scans your GitHub repositories for hardcoded secrets, known
-          CVEs, and dangerous code patterns — with optional LLM-powered deep
-          analysis.
-        </p>
-
-        <!-- CTA -->
-        <div
-          class="flex flex-col sm:flex-row items-center justify-center gap-4"
-        >
-          <Button
-            v-if="!session"
-            size="lg"
-            as-child
-            class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-sm px-8 gap-2 group"
-          >
-            <NuxtLink to="/login">
-              <Github class="h-4 w-4" />
-              Sign in with GitHub
-              <ArrowRight
-                class="h-4 w-4 ml-1 group-hover:translate-x-0.5 transition-transform"
-              />
-            </NuxtLink>
-          </Button>
-          <Button
-            v-else
-            size="lg"
-            as-child
-            class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-sm px-8 gap-2 group"
-          >
-            <NuxtLink to="/dashboard">
-              <Zap class="h-4 w-4" />
-              Go to Dashboard
-              <ArrowRight
-                class="h-4 w-4 ml-1 group-hover:translate-x-0.5 transition-transform"
-              />
-            </NuxtLink>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="lg"
-            as-child
-            class="border-border/50 text-muted-foreground hover:text-foreground font-mono text-sm px-8"
-          >
-            <a
-              href="https://github.com/carvalhocaio/trespass"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="flex items-center gap-2"
-            >
-              <Github class="h-4 w-4" />
-              View on GitHub
-            </a>
-          </Button>
-        </div>
-
-        <!-- Terminal preview -->
-        <div class="mt-16 max-w-2xl mx-auto">
-          <div
-            class="rounded-xl border border-border/50 bg-card overflow-hidden shadow-2xl shadow-primary/5"
-          >
+          <div class="flex flex-col gap-6 lg:col-span-7">
             <div
-              class="flex items-center gap-2 px-4 py-3 border-b border-border/50 bg-background/50"
+              class="inline-flex w-fit items-center gap-2.5 border border-border bg-card px-3 py-1.5 font-mono text-[11px] text-muted-foreground"
             >
-              <div class="flex gap-1.5">
-                <div class="h-3 w-3 rounded-full bg-red-500/70" />
-                <div class="h-3 w-3 rounded-full bg-yellow-500/70" />
-                <div class="h-3 w-3 rounded-full bg-green-500/70" />
-              </div>
-              <span class="text-xs font-mono text-muted-foreground ml-2">
-                trespass scan carvalhocaio/myapp
-              </span>
+              <span
+                class="h-2 w-2 rounded-full bg-primary animate-[pulse-dot_2.4s_ease-in-out_infinite] motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <span>open source · self-hostable · zero telemetry</span>
             </div>
-            <div class="p-4 font-mono text-xs text-left space-y-1.5">
-              <p class="text-muted-foreground">$ trespass scan .</p>
-              <p>
-                <span class="text-green-400">✓</span>
-                <span class="text-muted-foreground ml-2"
-                  >Fetching file tree... 214 files</span
-                >
+
+            <div class="flex flex-col gap-3">
+              <p class="font-mono text-xs tracking-wide text-muted-foreground">
+                <span class="text-primary">$</span>
+                trespass scan .
               </p>
-              <p>
-                <span class="text-green-400">✓</span>
-                <span class="text-muted-foreground ml-2"
-                  >Auditing dependencies... 127 packages</span
-                >
-              </p>
-              <p>
-                <span class="text-yellow-400">⚠</span>
-                <span class="text-muted-foreground ml-2">
-                  Scanning code patterns... 3 files flagged
-                </span>
-              </p>
-              <p>
-                <span class="text-red-400">✗</span>
-                <span class="text-foreground ml-2 font-semibold">
-                  2 CRITICAL · 5 HIGH · 11 MEDIUM
-                </span>
-              </p>
-              <p class="text-muted-foreground/50">
-                Run complete in 4.2s
-                <span class="animate-pulse">▋</span>
-              </p>
+
+              <h1
+                class="font-display text-[clamp(36px,6vw,64px)] leading-[0.98] font-bold tracking-[-0.03em] text-foreground"
+              >
+                Find vulnerabilities
+                <br>
+                <span class="text-primary">before attackers do.</span>
+              </h1>
+            </div>
+
+            <p
+              class="max-w-[56ch] text-base leading-relaxed text-muted-foreground"
+            >
+              Four-layer security inspection for your GitHub repositories —
+              hardcoded secrets, lockfile CVEs via OSV.dev, SAST &amp; prompt
+              injection patterns, and optional LLM review.
+            </p>
+
+            <div class="flex flex-wrap items-center gap-3 pt-1 font-mono">
+              <NuxtLink
+                v-if="!session"
+                to="/login"
+                class="inline-flex items-center gap-2 border border-primary bg-primary px-5 py-2.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                <Github class="h-3.5 w-3.5" />
+                <span>[ sign in with github ]</span>
+                <ArrowRight class="h-3.5 w-3.5" />
+              </NuxtLink>
+              <NuxtLink
+                v-else
+                to="/dashboard"
+                class="inline-flex items-center gap-2 border border-primary bg-primary px-5 py-2.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                <Zap class="h-3.5 w-3.5" />
+                <span>[ open dashboard ]</span>
+                <ArrowRight class="h-3.5 w-3.5" />
+              </NuxtLink>
+
+              <a
+                href="https://github.com/carvalhocaio/trespass"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-2 border border-border bg-card px-5 py-2.5 text-xs text-foreground transition-colors hover:border-primary/45 hover:text-primary"
+              >
+                <Github class="h-3.5 w-3.5" />
+                <span>[ source ]</span>
+              </a>
             </div>
           </div>
+
+          <!-- Telemetry preview card -->
+          <aside
+            aria-label="Sample inspection report"
+            class="border border-border bg-card p-5 font-mono lg:col-span-5"
+          >
+            <div
+              class="mb-4 flex items-center justify-between border-b border-border pb-3 text-[11px] text-muted-foreground"
+            >
+              <span>~/inspection</span>
+              <span class="tabular text-primary">PASS · 3.8s</span>
+            </div>
+
+            <div class="space-y-2.5 text-xs">
+              <div
+                class="flex items-center justify-between border-b border-dashed border-border pb-2.5"
+              >
+                <span class="text-muted-foreground">archive ingest</span>
+                <span class="tabular text-foreground">214 files · 1 req</span>
+              </div>
+              <div
+                class="flex items-center justify-between border-b border-dashed border-border pb-2.5"
+              >
+                <span class="text-muted-foreground">dependency audit</span>
+                <span class="tabular text-[var(--sev-high)]"
+                  >127 pkgs · 2 CVEs</span
+                >
+              </div>
+              <div
+                class="flex items-center justify-between border-b border-dashed border-border pb-2.5"
+              >
+                <span class="text-muted-foreground">secrets &amp; sast</span>
+                <span class="tabular text-[var(--sev-critical)]"
+                  >3 files flagged</span
+                >
+              </div>
+              <div class="flex items-center justify-between pt-0.5">
+                <span class="text-muted-foreground">findings summary</span>
+                <span class="tabular font-semibold text-foreground">
+                  <span class="text-[var(--sev-critical)]">1C</span>
+                  ·
+                  <span class="text-[var(--sev-high)]">3H</span>
+                  ·
+                  <span class="text-[var(--sev-medium)]">4M</span>
+                </span>
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
     </section>
 
-    <!-- ── How It Works ──────────────────────────────────────────────────────── -->
-    <section class="py-24 border-t border-border/30">
-      <div class="container mx-auto px-4">
-        <div class="text-center mb-16">
-          <h2 class="text-3xl font-bold font-mono text-foreground mb-3">
-            How it works
+    <!-- [ 01 ] Workflow -->
+    <section class="border-b border-border px-4 py-20">
+      <div class="container mx-auto max-w-5xl">
+        <div class="mb-10 flex flex-wrap items-baseline justify-between gap-4">
+          <h2
+            class="font-mono text-base font-medium text-foreground sm:text-lg"
+          >
+            <span class="tabular text-primary">[ 01 ]</span>
+            workflow
+            <span class="text-muted-foreground"> — three steps to signal</span>
           </h2>
-          <p class="text-muted-foreground">Three steps to a security report.</p>
         </div>
 
-        <div class="grid md:grid-cols-3 gap-8 max-w-4xl mx-auto">
-          <div v-for="step in steps" :key="step.n" class="relative text-center">
+        <div class="grid gap-4 md:grid-cols-3">
+          <div
+            v-for="step in steps"
+            :key="step.n"
+            class="border border-border bg-card p-6"
+          >
             <div
-              class="inline-flex items-center justify-center h-12 w-12 rounded-full border border-primary/30 bg-primary/10 mb-4 text-primary font-mono font-bold text-sm"
+              class="mb-4 flex items-center justify-between font-mono text-xs"
             >
-              {{ step.n }}
+              <span class="tabular text-primary">{{ step.n }}</span>
+              <span
+                class="text-[10px] uppercase tracking-widest text-muted-foreground"
+              >
+                phase
+              </span>
             </div>
-            <h3 class="font-semibold text-foreground mb-2">{{ step.label }}</h3>
+            <h3 class="font-display text-lg font-semibold text-foreground mb-2">
+              {{ step.label }}
+            </h3>
             <p class="text-sm text-muted-foreground leading-relaxed">
               {{ step.desc }}
             </p>
@@ -257,93 +248,92 @@ const steps = [
       </div>
     </section>
 
-    <!-- ── Scan Categories ────────────────────────────────────────────────────── -->
-    <section class="py-24 border-t border-border/30">
-      <div class="container mx-auto px-4">
-        <div class="text-center mb-16">
-          <h2 class="text-3xl font-bold font-mono text-foreground mb-3">
-            What we scan
-          </h2>
-          <p class="text-muted-foreground">
-            Four layers of security analysis in a single run.
-          </p>
-        </div>
-
-        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
-          <SpotlightCard v-for="cat in scanCategories" :key="cat.label">
-            <div class="p-6">
-              <div
-                class="inline-flex items-center justify-center h-10 w-10 rounded-lg mb-4"
-                :class="cat.bg"
-              >
-                <component :is="cat.icon" class="h-5 w-5" :class="cat.color" />
-              </div>
-              <h3 class="font-semibold text-sm text-foreground mb-2">
-                {{ cat.label }}
-              </h3>
-              <p class="text-xs text-muted-foreground leading-relaxed">
-                {{ cat.desc }}
-              </p>
-            </div>
-          </SpotlightCard>
-        </div>
-      </div>
-    </section>
-
-    <!-- ── CTA bottom ────────────────────────────────────────────────────────── -->
-    <section class="py-24 border-t border-border/30">
-      <div class="container mx-auto px-4 text-center">
-        <Shield class="h-12 w-12 text-primary mx-auto mb-6 opacity-80" />
-        <h2 class="text-3xl font-bold font-mono text-foreground mb-4">
-          Ready to secure your repos?
-        </h2>
-        <p class="text-muted-foreground mb-8 max-w-md mx-auto">
-          Connect your GitHub account and get your first security report in
-          under a minute.
-        </p>
-        <Button
-          size="lg"
-          as-child
-          class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-sm px-10 gap-2 group"
-        >
-          <NuxtLink to="/login">
-            <Github class="h-4 w-4" />
-            Get started — it's free
-            <ChevronRight
-              class="h-4 w-4 group-hover:translate-x-0.5 transition-transform"
-            />
-          </NuxtLink>
-        </Button>
-      </div>
-    </section>
-
-    <!-- ── Footer ─────────────────────────────────────────────────────────────── -->
-    <footer class="border-t border-border/30 py-8">
-      <div
-        class="container mx-auto px-4 max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-4"
-      >
-        <div class="flex items-center gap-2 text-muted-foreground text-sm">
-          <Shield class="h-4 w-4 text-primary" />
-          <span
-            class="font-mono font-bold text-xs tracking-widest text-foreground"
-            >TRESPASS</span
+    <!-- [ 02 ] Analysis layers -->
+    <section class="border-b border-border px-4 py-20">
+      <div class="container mx-auto max-w-5xl">
+        <div class="mb-10 flex flex-wrap items-baseline justify-between gap-4">
+          <h2
+            class="font-mono text-base font-medium text-foreground sm:text-lg"
           >
+            <span class="tabular text-primary">[ 02 ]</span>
+            analysis layers
+            <span class="text-muted-foreground"> — single-pass pipeline</span>
+          </h2>
+          <NuxtLink
+            to="/about"
+            class="font-mono text-xs text-muted-foreground transition-colors hover:text-primary"
+          >
+            inspect rules →
+          </NuxtLink>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            v-for="cat in scanCategories"
+            :key="cat.label"
+            class="rounded-sm border border-border bg-card transition-colors duration-200 hover:border-primary/40"
+          >
+            <div class="p-6 flex h-full flex-col gap-4">
+              <div class="flex items-center justify-between">
+                <div
+                  class="inline-flex h-9 w-9 items-center justify-center rounded-sm border"
+                  :style="{
+                    color: cat.tone,
+                    borderColor: `color-mix(in srgb, ${cat.tone} 35%, transparent)`,
+                    backgroundColor: `color-mix(in srgb, ${cat.tone} 10%, transparent)`,
+                  }"
+                >
+                  <component :is="cat.icon" class="h-4 w-4" />
+                </div>
+                <span
+                  class="font-mono text-[11px] tabular text-muted-foreground"
+                >
+                  {{ cat.index }}
+                </span>
+              </div>
+              <div>
+                <h3
+                  class="font-display text-base font-semibold text-foreground mb-1.5"
+                >
+                  {{ cat.label }}
+                </h3>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{ cat.desc }}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="px-4 py-8">
+      <div
+        class="container mx-auto max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs text-muted-foreground"
+      >
+        <div class="flex items-center gap-2.5">
+          <ShieldCheck class="h-4 w-4 text-primary" />
+          <span class="font-semibold tracking-[0.14em] text-foreground">
+            TRESPASS
+          </span>
           <span>·</span>
           <span>Open source security scanner</span>
           <span>·</span>
-          <span class="font-mono text-xs text-muted-foreground/60"
-            >v{{ version }}</span
-          >
+          <span class="tabular">v{{ version }}</span>
         </div>
-        <div class="flex items-center gap-4 text-xs text-muted-foreground">
+        <div class="flex items-center gap-4">
+          <NuxtLink to="/about" class="hover:text-primary transition-colors">
+            about
+          </NuxtLink>
           <a
             href="https://github.com/carvalhocaio/trespass"
             target="_blank"
             rel="noopener noreferrer"
-            class="hover:text-foreground transition-colors flex items-center gap-1"
+            class="hover:text-primary transition-colors inline-flex items-center gap-1.5"
           >
             <Github class="h-3.5 w-3.5" />
-            GitHub
+            github
           </a>
         </div>
       </div>

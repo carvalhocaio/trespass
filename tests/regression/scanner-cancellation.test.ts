@@ -38,9 +38,15 @@ vi.mock("@trespass/db/schema/app", () => ({
 
 vi.mock("@trespass/github", () => ({
   createOctokit: vi.fn(() => ({ token: "octokit" })),
+  detectManifestType: vi.fn(() => null),
+  downloadRepoArchive: vi.fn(() => Promise.resolve(null)),
   getFileTree: vi.fn(),
   getFileContent: vi.fn(),
   getPackageManifests: vi.fn(),
+}));
+
+vi.mock("@trespass/github/tar", () => ({
+  ArchiveLimitError: class ArchiveLimitError extends Error {},
 }));
 
 vi.mock("@server/services/scanner/deps-auditor", () => ({

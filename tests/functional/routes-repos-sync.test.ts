@@ -5,6 +5,10 @@ import { TEST_ENV } from "../helpers/env-mock";
 const MOCK_USER = { id: "user-1", email: "test@example.com", name: "Test" };
 const MOCK_SESSION = { id: "session-1", userId: "user-1" };
 
+const authSpies = vi.hoisted(() => ({
+  getAccessToken: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@trespass/auth", () => ({
   auth: {
     handler: vi.fn(),
@@ -13,6 +17,7 @@ vi.mock("@trespass/auth", () => ({
         user: MOCK_USER,
         session: MOCK_SESSION,
       }),
+      getAccessToken: authSpies.getAccessToken,
     },
   },
 }));
@@ -70,15 +75,33 @@ describe("functional: POST /api/repos/sync", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authSpies.getAccessToken.mockResolvedValue(null);
     dbHolder.db = createDbMock();
   });
 
-  it("returns 422 when the GitHub PAT is not configured", async () => {
+  it("returns 422 when neither PAT nor OAuth token is available", async () => {
     dbHolder.db = createDbMock({ selectResults: [[{ llmProvider: null }]] });
 
     const res = await app.request("/api/repos/sync", { method: "POST" });
 
     expect(res.status).toBe(422);
+  });
+
+  it("syncs only public repos using OAuth fallback when PAT is absent", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+    githubSpies.listUserRepos.mockResolvedValue([
+      makeRepoInfo(1, "public-alpha"),
+    ]);
+
+    const res = await app.request("/api/repos/sync", { method: "POST" });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ synced: 1, mode: "oauth" });
+    expect(githubSpies.createOctokit).toHaveBeenCalledWith("gho_oauth");
+    expect(githubSpies.listUserRepos).toHaveBeenCalledWith(expect.anything(), {
+      visibility: "public",
+    });
   });
 
   it("returns synced 0 and skips insert when GitHub has no repos", async () => {
@@ -90,7 +113,7 @@ describe("functional: POST /api/repos/sync", () => {
     const res = await app.request("/api/repos/sync", { method: "POST" });
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ synced: 0 });
+    expect(await res.json()).toEqual({ synced: 0, mode: "pat" });
     expect(dbHolder.db.insert).not.toHaveBeenCalled();
   });
 
@@ -104,7 +127,10 @@ describe("functional: POST /api/repos/sync", () => {
     const res = await app.request("/api/repos/sync", { method: "POST" });
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ synced: 2 });
+    expect(await res.json()).toEqual({ synced: 2, mode: "pat" });
+    expect(githubSpies.listUserRepos).toHaveBeenCalledWith(expect.anything(), {
+      visibility: "all",
+    });
     expect(dbHolder.db.insert).toHaveBeenCalled();
     expect(dbHolder.db.insertValues).toHaveBeenCalledWith([
       expect.objectContaining({

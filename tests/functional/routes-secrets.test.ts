@@ -7,6 +7,10 @@ const MOCK_SESSION = { id: "session-1", userId: "user-1" };
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
+const authSpies = vi.hoisted(() => ({
+  getAccessToken: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@trespass/auth", () => ({
   auth: {
     handler: vi.fn(),
@@ -15,6 +19,7 @@ vi.mock("@trespass/auth", () => ({
         user: MOCK_USER,
         session: MOCK_SESSION,
       }),
+      getAccessToken: authSpies.getAccessToken,
     },
   },
 }));
@@ -41,6 +46,40 @@ vi.mock("@trespass/db", () => ({
   createDb: vi.fn(() => dbHolder.db),
 }));
 
+const githubSpies = vi.hoisted(() => ({
+  getAuthenticated: vi.fn(),
+}));
+
+vi.mock("@trespass/github", () => ({
+  createOctokit: vi.fn(() => ({
+    rest: { users: { getAuthenticated: githubSpies.getAuthenticated } },
+  })),
+  createGitHubPlaceholder: undefined,
+  GitHubApiError: class extends Error {},
+  checkForDuplicateIssue: vi.fn(),
+  getFileContent: vi.fn(),
+  getFileTree: vi.fn(),
+  getPackageManifests: vi.fn(),
+  listUserRepos: vi.fn(),
+  downloadRepoArchive: vi.fn(),
+  detectManifestType: vi.fn(),
+}));
+
+const llmTestSpy = vi.hoisted(() => ({
+  testLlmConfig: vi.fn(),
+}));
+
+vi.mock("@server/services/scanner/llm-reviewer", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@server/services/scanner/llm-reviewer")
+    >();
+  return {
+    ...actual,
+    testLlmConfig: llmTestSpy.testLlmConfig,
+  };
+});
+
 describe("functional: /api/me/secrets", () => {
   let app: Awaited<ReturnType<typeof import("@server/index").createApp>>;
 
@@ -51,6 +90,7 @@ describe("functional: /api/me/secrets", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authSpies.getAccessToken.mockResolvedValue(null);
     dbHolder.db = createDbMock();
   });
 
@@ -137,6 +177,7 @@ describe("functional: /api/me/secrets", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       hasPat: false,
+      hasGithubOAuth: false,
       hasLlmKey: false,
       llmProvider: null,
       llmModel: null,
@@ -144,6 +185,7 @@ describe("functional: /api/me/secrets", () => {
   });
 
   it("GET /status reports a PAT with no LLM key", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
     dbHolder.db = createDbMock({
       selectResults: [[{ githubPatEnc: "enc(pat)", llmApiKeyEnc: null }]],
     });
@@ -153,6 +195,7 @@ describe("functional: /api/me/secrets", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       hasPat: true,
+      hasGithubOAuth: true,
       hasLlmKey: false,
     });
   });
@@ -176,9 +219,176 @@ describe("functional: /api/me/secrets", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       hasPat: true,
+      hasGithubOAuth: false,
       hasLlmKey: true,
       llmProvider: "anthropic",
       llmModel: "claude-3",
+    });
+  });
+
+  it("PUT rejects an empty update body and invalid model names", async () => {
+    const emptyRes = await app.request("/api/me/secrets", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({}),
+    });
+    expect(emptyRes.status).toBe(400);
+
+    const badModelRes = await app.request("/api/me/secrets", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ llmModel: "../bad/model" }),
+    });
+    expect(badModelRes.status).toBe(400);
+  });
+
+  it("PUT updates llmProvider and llmModel without re-sending llmApiKey", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[{ id: "sec-1" }]] });
+
+    const res = await app.request("/api/me/secrets", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        llmProvider: "google",
+        llmModel: "gemini-2.5-flash",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(dbHolder.db.updateSet).toHaveBeenCalledWith({
+      llmProvider: "google",
+      llmModel: "gemini-2.5-flash",
+    });
+  });
+
+  it("DELETE /:kind clears github or llm credentials and rejects invalid kind", async () => {
+    const badRes = await app.request("/api/me/secrets/other", {
+      method: "DELETE",
+    });
+    expect(badRes.status).toBe(400);
+
+    const ghRes = await app.request("/api/me/secrets/github", {
+      method: "DELETE",
+    });
+    expect(ghRes.status).toBe(200);
+    expect(dbHolder.db?.updateSet).toHaveBeenCalledWith({ githubPatEnc: null });
+
+    const llmRes = await app.request("/api/me/secrets/llm", {
+      method: "DELETE",
+    });
+    expect(llmRes.status).toBe(200);
+    expect(dbHolder.db?.updateSet).toHaveBeenCalledWith({
+      llmProvider: null,
+      llmApiKeyEnc: null,
+      llmModel: null,
+    });
+  });
+
+  it("POST /test validates input and checks github/llm connectivity", async () => {
+    const invalidRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "unknown" }),
+    });
+    expect(invalidRes.status).toBe(400);
+
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+    const missingPatRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "github" }),
+    });
+    expect(missingPatRes.status).toBe(422);
+
+    dbHolder.db = createDbMock({
+      selectResults: [[{ githubPatEnc: "enc(pat)" }]],
+    });
+    githubSpies.getAuthenticated.mockResolvedValueOnce({
+      data: { login: "carvalhocaio" },
+    });
+    const okPatRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "github" }),
+    });
+    expect(okPatRes.status).toBe(200);
+    expect(await okPatRes.json()).toEqual({
+      ok: true,
+      login: "carvalhocaio",
+    });
+
+    dbHolder.db = createDbMock({
+      selectResults: [[{ githubPatEnc: "enc(pat)" }]],
+    });
+    githubSpies.getAuthenticated.mockRejectedValueOnce(new Error("Bad token"));
+    const failPatRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "github" }),
+    });
+    expect(failPatRes.status).toBe(200);
+    expect(await failPatRes.json()).toEqual({
+      ok: false,
+      error: "Bad token",
+    });
+
+    dbHolder.db = createDbMock({
+      selectResults: [[{ githubPatEnc: "enc(pat)" }]],
+    });
+    const missingLlmRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "llm" }),
+    });
+    expect(missingLlmRes.status).toBe(422);
+
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          {
+            llmApiKeyEnc: "enc(key)",
+            llmProvider: "openai",
+            llmModel: "gpt-4.1-mini",
+          },
+        ],
+      ],
+    });
+    llmTestSpy.testLlmConfig.mockResolvedValueOnce(undefined);
+    const okLlmRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "llm" }),
+    });
+    expect(okLlmRes.status).toBe(200);
+    expect(await okLlmRes.json()).toEqual({
+      ok: true,
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    });
+
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          {
+            llmApiKeyEnc: "enc(key)",
+            llmProvider: "openai",
+            llmModel: "gpt-4.1-mini",
+          },
+        ],
+      ],
+    });
+    llmTestSpy.testLlmConfig.mockRejectedValueOnce(
+      new Error("openai API error (HTTP 401)")
+    );
+    const failLlmRes = await app.request("/api/me/secrets/test", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ target: "llm" }),
+    });
+    expect(failLlmRes.status).toBe(200);
+    expect(await failLlmRes.json()).toEqual({
+      ok: false,
+      error: "openai API error (HTTP 401)",
     });
   });
 });

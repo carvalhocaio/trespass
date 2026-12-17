@@ -15,14 +15,46 @@ export default defineNuxtConfig({
   },
   app: {
     head: {
-      link: [{ rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }],
+      htmlAttrs: { lang: "en" },
+      meta: [
+        {
+          name: "description",
+          content:
+            "GitHub repository security scanner — secrets detection, lockfile CVE auditing via OSV.dev, SAST & prompt-injection analysis, and optional AI code review.",
+        },
+        { name: "theme-color", content: "#08080b" },
+      ],
+      link: [
+        { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
+        { rel: "icon", sizes: "any", href: "/favicon.ico" },
+        { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+        { rel: "preconnect", href: "https://fonts.googleapis.com" },
+        {
+          rel: "preconnect",
+          href: "https://fonts.gstatic.com",
+          crossorigin: "",
+        },
+        {
+          rel: "stylesheet",
+          href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap",
+          media: "print",
+          onload: "this.media='all'",
+        },
+      ],
+      noscript: [
+        {
+          innerHTML:
+            '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">',
+        },
+      ],
     },
   },
   modules: ["shadcn-nuxt", "@nuxtjs/color-mode"],
   colorMode: {
     classSuffix: "",
-    defaultValue: "dark",
+    preference: "dark",
     fallback: "dark",
+    storageKey: "trespass-theme",
   },
   shadcn: {
     prefix: "",
@@ -30,11 +62,12 @@ export default defineNuxtConfig({
   },
   css: ["~/assets/css/main.css"],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss() as never],
   },
   devServer: {
-    port: 3001,
+    port: 3000,
   },
+  watch: ["../../apps/server/src/**"],
   runtimeConfig: {
     serverUrl: "",
     public: {

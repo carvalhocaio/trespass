@@ -122,9 +122,13 @@ export function createScannerDbMock(initialStatus = "running"): ScannerDbMock {
   });
 
   const insert = vi.fn((table: unknown) => ({
-    values: vi.fn((row: TrackedFinding) => {
+    values: vi.fn((rowOrRows: TrackedFinding | TrackedFinding[]) => {
       if (tableKind(table) === "finding") {
-        findings.push(row);
+        if (Array.isArray(rowOrRows)) {
+          findings.push(...rowOrRows);
+        } else {
+          findings.push(rowOrRows);
+        }
       }
       return Promise.resolve(undefined);
     }),

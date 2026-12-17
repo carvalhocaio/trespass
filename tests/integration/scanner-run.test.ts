@@ -5,32 +5,43 @@ import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
 import { scanFileForSecrets } from "@server/services/scanner/secrets-detector";
 import {
   createOctokit,
+  detectManifestType,
+  downloadRepoArchive,
   GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
 } from "@trespass/github";
+import { ArchiveLimitError } from "@trespass/github/tar";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createScannerDbMock,
   type ScannerDbMock,
 } from "../helpers/scanner-db-mock";
 
-const { SCAN_TABLE, FINDING_TABLE, MockGitHubApiError } = vi.hoisted(() => {
-  class MockGitHubApiError extends Error {
-    readonly status: number | null;
-    constructor(message: string, status: number | null = null) {
-      super(message);
-      this.name = "GitHubApiError";
-      this.status = status;
+const { SCAN_TABLE, FINDING_TABLE, MockGitHubApiError, MockArchiveLimitError } =
+  vi.hoisted(() => {
+    class MockGitHubApiError extends Error {
+      readonly status: number | null;
+      constructor(message: string, status: number | null = null) {
+        super(message);
+        this.name = "GitHubApiError";
+        this.status = status;
+      }
     }
-  }
-  return {
-    SCAN_TABLE: { __table: "scan" },
-    FINDING_TABLE: { __table: "finding" },
-    MockGitHubApiError,
-  };
-});
+    class MockArchiveLimitError extends Error {
+      constructor(message = "archive too large") {
+        super(message);
+        this.name = "ArchiveLimitError";
+      }
+    }
+    return {
+      SCAN_TABLE: { __table: "scan" },
+      FINDING_TABLE: { __table: "finding" },
+      MockGitHubApiError,
+      MockArchiveLimitError,
+    };
+  });
 
 let mockDb: ScannerDbMock;
 
@@ -45,10 +56,18 @@ vi.mock("@trespass/db/schema/app", () => ({
 
 vi.mock("@trespass/github", () => ({
   createOctokit: vi.fn(() => ({ token: "octokit" })),
+  detectManifestType: vi.fn((path: string) =>
+    path.endsWith("package.json") ? "npm" : null
+  ),
+  downloadRepoArchive: vi.fn(),
   getFileTree: vi.fn(),
   getFileContent: vi.fn(),
   getPackageManifests: vi.fn(),
   GitHubApiError: MockGitHubApiError,
+}));
+
+vi.mock("@trespass/github/tar", () => ({
+  ArchiveLimitError: MockArchiveLimitError,
 }));
 
 vi.mock("@server/services/scanner/deps-auditor", () => ({
@@ -105,6 +124,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockDb = createScannerDbMock();
   vi.mocked(createOctokit).mockReturnValue({ token: "octokit" } as never);
+  vi.mocked(downloadRepoArchive).mockResolvedValue(null as never);
+  vi.mocked(detectManifestType).mockImplementation((path: string) =>
+    path.endsWith("package.json") ? "npm" : null
+  );
   vi.mocked(getFileTree).mockResolvedValue([]);
   vi.mocked(getFileContent).mockResolvedValue(null);
   vi.mocked(getPackageManifests).mockResolvedValue([]);
@@ -178,6 +201,7 @@ describe("runScan — phaseDepAudit", () => {
         ecosystem: "npm",
         fixedIn: "4.17.21",
         installedVersion: "4.17.20",
+        manifestPath: "package.json",
         packageName: "lodash",
         remediation: "Upgrade lodash",
         severity: "high",
@@ -215,6 +239,7 @@ describe("runScan — phaseDepAudit", () => {
         ecosystem: "python",
         fixedIn: null,
         installedVersion: "1.0.0",
+        manifestPath: "requirements.txt",
         packageName: "django",
         remediation: "Upgrade django",
         severity: "medium",
@@ -254,16 +279,20 @@ describe("runScan — phaseDepAudit", () => {
 });
 
 describe("runScan — countManifestPackages", () => {
-  it("sums dependencies + devDependencies + install_requires", async () => {
+  it("counts packages across npm and python manifests", async () => {
     vi.mocked(getPackageManifests).mockResolvedValue([
       {
         content: JSON.stringify({
           dependencies: { a: "1" },
           devDependencies: { b: "2" },
-          install_requires: { c: "3" },
         }),
         path: "package.json",
         type: "npm",
+      },
+      {
+        content: "django==4.2.0\n",
+        path: "requirements.txt",
+        type: "python",
       },
     ]);
     vi.mocked(auditDependencies).mockResolvedValue([
@@ -273,6 +302,7 @@ describe("runScan — countManifestPackages", () => {
         ecosystem: "npm",
         fixedIn: null,
         installedVersion: "1",
+        manifestPath: "package.json",
         packageName: "a",
         remediation: "y",
         severity: "low",
@@ -286,7 +316,7 @@ describe("runScan — countManifestPackages", () => {
     expect(step.detail).toBe("3 packages · 1 vulnerable");
   });
 
-  it("ignores invalid JSON manifests (catch branch keeps accumulator)", async () => {
+  it("ignores invalid JSON manifests", async () => {
     vi.mocked(getPackageManifests).mockResolvedValue([
       { content: "not-json{", path: "package.json", type: "npm" },
     ]);
@@ -297,34 +327,7 @@ describe("runScan — countManifestPackages", () => {
         ecosystem: "npm",
         fixedIn: null,
         installedVersion: "1",
-        packageName: "a",
-        remediation: "y",
-        severity: "low",
-        title: "t",
-      },
-    ]);
-
-    await runScan(makeInput());
-
-    const step = findProgressStep("audit_deps") as { detail: string };
-    expect(step.detail).toBe("1 vulnerabilities");
-  });
-
-  it("ignores schema-invalid manifests (safeParse failure keeps accumulator)", async () => {
-    vi.mocked(getPackageManifests).mockResolvedValue([
-      {
-        content: JSON.stringify({ dependencies: [1, 2, 3] }),
-        path: "package.json",
-        type: "npm",
-      },
-    ]);
-    vi.mocked(auditDependencies).mockResolvedValue([
-      {
-        cveId: null,
-        description: "x",
-        ecosystem: "npm",
-        fixedIn: null,
-        installedVersion: "1",
+        manifestPath: "package.json",
         packageName: "a",
         remediation: "y",
         severity: "low",
@@ -572,13 +575,14 @@ describe("runScan — runLlmPhase", () => {
     // workers are still inside their (long) findings-insertion loops — which
     // exercises the `if (aborted) return` guard inside that loop.
     const manyFindings = Array.from({ length: 40 }, () => llmFinding);
-    vi.mocked(reviewFileWithLlm).mockImplementation(() => {
+    vi.mocked(reviewFileWithLlm).mockImplementation(async () => {
       reviews++;
       if (reviews === 1) {
         mockDb.setScanStatus("cancelled");
-        return Promise.resolve({ findings: [], error: null });
+        return { findings: [], error: null };
       }
-      return Promise.resolve({ findings: manyFindings, error: null });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { findings: manyFindings, error: null };
     });
 
     await expect(
@@ -600,6 +604,7 @@ describe("runScan — top-level orchestration", () => {
         ecosystem: "npm",
         fixedIn: null,
         installedVersion: "1",
+        manifestPath: "package.json",
         packageName: "a",
         remediation: "fix",
         severity: "medium",
@@ -704,5 +709,162 @@ describe("runScan — top-level orchestration", () => {
     const scanRow = mockDb.getScan();
     expect(scanRow.status).toBe("error");
     expect(scanRow.error).toBe("boom string");
+  });
+});
+
+describe("runScan — tarball archive primary path", () => {
+  it("scans manifests and code from archive in one GitHub call and batches findings", async () => {
+    vi.mocked(downloadRepoArchive).mockImplementation(
+      (_octokit, _owner, _repo, _ref, options) => {
+        const should = options?.shouldExtract;
+        expect(should?.("node_modules/x/index.js")).toBe(false);
+        expect(should?.("src/auth.ts")).toBe(true);
+        expect(should?.("package.json")).toBe(true);
+        expect(should?.("README.md")).toBe(false);
+
+        return Promise.resolve({
+          commitSha: "abc1234",
+          totalFiles: 5,
+          skippedBinary: 0,
+          skippedLarge: 0,
+          files: [
+            {
+              path: "package.json",
+              content: JSON.stringify({ dependencies: { lodash: "4.17.20" } }),
+              size: 40,
+            },
+            { path: "src/auth.ts", content: "const k = 'x';", size: 14 },
+            { path: "src/plain.ts", content: "const y = 2;", size: 12 },
+            { path: "src/empty.ts", content: "", size: 0 },
+          ],
+        });
+      }
+    );
+    vi.mocked(auditDependencies).mockResolvedValue([
+      {
+        cveId: "CVE-2021-1",
+        description: "vuln",
+        ecosystem: "npm",
+        fixedIn: "4.17.21",
+        installedVersion: "4.17.20",
+        manifestPath: "package.json",
+        packageName: "lodash",
+        remediation: "upgrade",
+        severity: "high",
+        title: "lodash vuln",
+      },
+    ]);
+    vi.mocked(scanFileForSecrets).mockImplementation((_content, path) =>
+      path === "src/plain.ts"
+        ? [
+            {
+              description: "leaked",
+              inComment: false,
+              line: 1,
+              remediation: "rotate",
+              severity: "critical",
+              snippet: "sk",
+              title: "secret",
+            },
+          ]
+        : []
+    );
+
+    await runScan(makeInput({ llmConfig: OPENAI_CONFIG }));
+
+    expect(getFileTree).not.toHaveBeenCalled();
+    expect(getPackageManifests).not.toHaveBeenCalled();
+    expect(getFileContent).not.toHaveBeenCalled();
+    expect(reviewFileWithLlm).toHaveBeenCalledTimes(2);
+    expect(mockDb.getScan().status).toBe("done");
+    expect(mockDb.getScan().summary).toEqual({
+      critical: 1,
+      high: 1,
+      medium: 0,
+      low: 0,
+      info: 0,
+      total: 2,
+      filesScanned: 3,
+      llmEnriched: true,
+    });
+  });
+
+  it("handles clean archive code scans and batch-inserts >50 findings cleanly", async () => {
+    vi.mocked(downloadRepoArchive).mockResolvedValue({
+      commitSha: "abc1234",
+      totalFiles: 2,
+      skippedBinary: 0,
+      skippedLarge: 0,
+      files: [{ path: "src/app.ts", content: "const ok = 1;", size: 13 }],
+    });
+    vi.mocked(scanFileForPatterns).mockReturnValue(
+      Array.from({ length: 60 }, (_, idx) => ({
+        description: `desc-${idx}`,
+        line: idx + 1,
+        remediation: "fix",
+        severity: "low" as const,
+        snippet: "code",
+        title: `issue-${idx}`,
+      }))
+    );
+
+    await runScan(makeInput());
+
+    expect(mockDb.getFindings()).toHaveLength(60);
+    expect(findProgressStep("scan_code")?.status).toBe("warn");
+  });
+
+  it("cancels cleanly during archive scan after batch interval", async () => {
+    const files = Array.from({ length: 27 }, (_, i) => ({
+      path: `src/file${i}.ts`,
+      content: "const x = 1;",
+      size: 12,
+    }));
+    vi.mocked(downloadRepoArchive).mockResolvedValue({
+      commitSha: "abc1234",
+      totalFiles: 27,
+      skippedBinary: 0,
+      skippedLarge: 0,
+      files,
+    });
+    let seen = 0;
+    vi.mocked(scanFileForSecrets).mockImplementation(() => {
+      seen++;
+      if (seen === 26) {
+        mockDb.setScanStatus("cancelled");
+      }
+      return [];
+    });
+
+    await runScan(makeInput());
+
+    expect(mockDb.getScan().status).toBe("cancelled");
+    expect(findProgressStep("scan_code")?.detail).toBe("interrupted");
+  });
+
+  it("falls back to tree scan when ArchiveLimitError is thrown", async () => {
+    vi.mocked(downloadRepoArchive).mockRejectedValue(
+      new ArchiveLimitError("too big")
+    );
+    vi.mocked(getFileTree).mockResolvedValue([blob("src/app.ts")]);
+    vi.mocked(getFileContent).mockResolvedValue("const x = 1;");
+
+    await runScan(makeInput());
+
+    expect(getFileTree).toHaveBeenCalledTimes(1);
+    expect(getFileContent).toHaveBeenCalledTimes(1);
+    expect(mockDb.getScan().status).toBe("done");
+  });
+
+  it("fails the scan without falling back when downloadRepoArchive throws GitHubApiError", async () => {
+    vi.mocked(downloadRepoArchive).mockRejectedValue(
+      new GitHubApiError("Bad credentials", 401)
+    );
+
+    await runScan(makeInput());
+
+    expect(getFileTree).not.toHaveBeenCalled();
+    expect(mockDb.getScan().status).toBe("error");
+    expect(mockDb.getScan().error).toContain("Bad credentials");
   });
 });

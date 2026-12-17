@@ -59,27 +59,15 @@ describe("functional: GET /api/repos", () => {
   it("attaches the most recent scan to each repo", async () => {
     const repoA = { id: "repo-a", name: "alpha" };
     const repoB = { id: "repo-b", name: "beta" };
-    const olderScanA = {
-      id: "scan-old",
-      repoId: "repo-a",
-      status: "done",
-      summary: { total: 1 },
-      finishedAt: new Date("2024-01-01"),
-      startedAt: new Date("2024-01-01"),
-    };
     const newerScanA = {
       id: "scan-new",
       repoId: "repo-a",
       status: "done",
       summary: { total: 2 },
       finishedAt: new Date("2024-02-01"),
-      startedAt: new Date("2024-02-01"),
     };
     dbHolder.db = createDbMock({
-      selectResults: [
-        [repoA, repoB],
-        [newerScanA, olderScanA],
-      ],
+      selectResults: [[repoA, repoB], [newerScanA]],
     });
 
     const res = await app.request("/api/repos");
@@ -96,6 +84,42 @@ describe("functional: GET /api/repos", () => {
         },
       },
       { ...repoB, lastScan: null },
+    ]);
+  });
+
+  it("GET /:id/scans returns 404 when the repo is not owned by the user", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/repos/repo-missing/scans");
+
+    expect(res.status).toBe(404);
+  });
+
+  it("GET /:id/scans returns scan history for an owned repo", async () => {
+    const scanRow = {
+      id: "scan-1",
+      status: "done",
+      includeLlm: true,
+      summary: { total: 1 },
+      error: null,
+      startedAt: new Date("2025-01-01"),
+      finishedAt: new Date("2025-01-01"),
+      createdAt: new Date("2025-01-01"),
+    };
+    dbHolder.db = createDbMock({
+      selectResults: [[{ id: "repo-a" }], [scanRow]],
+    });
+
+    const res = await app.request("/api/repos/repo-a/scans");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([
+      {
+        ...scanRow,
+        startedAt: scanRow.startedAt.toISOString(),
+        finishedAt: scanRow.finishedAt.toISOString(),
+        createdAt: scanRow.createdAt.toISOString(),
+      },
     ]);
   });
 });

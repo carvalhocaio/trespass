@@ -1,16 +1,15 @@
-import { createCrypto } from "@trespass/crypto";
 import { createDb } from "@trespass/db";
 import { repository, scan, userSecret } from "@trespass/db/schema/app";
-import { env } from "@trespass/env/server";
 import { createOctokit, listUserRepos } from "@trespass/github";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { nanoid } from "nanoid";
 
+import { resolveGitHubToken } from "../lib/github-token";
 import type { AppEnv } from "../types";
 
-const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
+const SCAN_HISTORY_LIMIT = 20;
 
 export const reposRoute = new Hono<AppEnv>()
   // GET /api/repos — list repos synced to DB, each with its latest scan
@@ -28,20 +27,20 @@ export const reposRoute = new Hono<AppEnv>()
       return c.json([]);
     }
 
-    // Fetch latest scan per repo in one query
     const repoIds = repos.map((r) => r.id);
-    const allScans = await db
-      .select()
+    const latestScans = await db
+      .selectDistinctOn([scan.repoId], {
+        id: scan.id,
+        repoId: scan.repoId,
+        status: scan.status,
+        summary: scan.summary,
+        finishedAt: scan.finishedAt,
+      })
       .from(scan)
-      .where(eq(scan.userId, user.id))
-      .orderBy(desc(scan.startedAt));
+      .where(and(eq(scan.userId, user.id), inArray(scan.repoId, repoIds)))
+      .orderBy(scan.repoId, desc(scan.createdAt));
 
-    const latestScanByRepo = new Map<string, (typeof allScans)[number]>();
-    for (const s of allScans) {
-      if (repoIds.includes(s.repoId) && !latestScanByRepo.has(s.repoId)) {
-        latestScanByRepo.set(s.repoId, s);
-      }
-    }
+    const latestScanByRepo = new Map(latestScans.map((s) => [s.repoId, s]));
 
     const result = repos.map((r) => {
       const lastScan = latestScanByRepo.get(r.id);
@@ -60,6 +59,40 @@ export const reposRoute = new Hono<AppEnv>()
 
     return c.json(result);
   })
+  // GET /api/repos/:id/scans — scan history for one repository
+  .get("/:id/scans", async (c) => {
+    const user = c.get("user");
+    const repoId = c.req.param("id");
+    const db = createDb();
+
+    const [ownedRepo] = await db
+      .select({ id: repository.id })
+      .from(repository)
+      .where(and(eq(repository.id, repoId), eq(repository.userId, user.id)))
+      .limit(1);
+
+    if (!ownedRepo) {
+      throw new HTTPException(404, { message: "Repository not found" });
+    }
+
+    const scans = await db
+      .select({
+        id: scan.id,
+        status: scan.status,
+        includeLlm: scan.includeLlm,
+        summary: scan.summary,
+        error: scan.error,
+        startedAt: scan.startedAt,
+        finishedAt: scan.finishedAt,
+        createdAt: scan.createdAt,
+      })
+      .from(scan)
+      .where(and(eq(scan.repoId, repoId), eq(scan.userId, user.id)))
+      .orderBy(desc(scan.createdAt))
+      .limit(SCAN_HISTORY_LIMIT);
+
+    return c.json(scans);
+  })
   // POST /api/repos/sync — fetch repos from GitHub and upsert to DB
   .post("/sync", async (c) => {
     const user = c.get("user");
@@ -71,19 +104,25 @@ export const reposRoute = new Hono<AppEnv>()
       .where(eq(userSecret.userId, user.id))
       .limit(1);
 
-    if (!secret?.githubPatEnc) {
+    const resolved = await resolveGitHubToken(
+      secret,
+      user.id,
+      c.req.raw.headers
+    );
+    if (!resolved) {
       throw new HTTPException(422, {
         message:
-          "GitHub PAT not configured. Add it in Settings before syncing.",
+          "No GitHub credentials available. Sign in with GitHub or configure a PAT in Settings.",
       });
     }
 
-    const pat = crypto.decrypt(secret.githubPatEnc);
-    const octokit = createOctokit(pat);
-    const githubRepos = await listUserRepos(octokit);
+    const octokit = createOctokit(resolved.token);
+    const githubRepos = await listUserRepos(octokit, {
+      visibility: resolved.source === "oauth" ? "public" : "all",
+    });
 
     if (githubRepos.length === 0) {
-      return c.json({ synced: 0 });
+      return c.json({ synced: 0, mode: resolved.source });
     }
 
     await db
@@ -116,5 +155,5 @@ export const reposRoute = new Hono<AppEnv>()
         },
       });
 
-    return c.json({ synced: githubRepos.length });
+    return c.json({ synced: githubRepos.length, mode: resolved.source });
   });

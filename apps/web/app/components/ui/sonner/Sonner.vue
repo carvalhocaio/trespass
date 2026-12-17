@@ -29,24 +29,26 @@ const props = defineProps<ToasterProps>();
       '--gray5': 'var(--border)',
       '--gray12': 'var(--popover-foreground)',
     }"
+    v-bind="props"
     :toast-options="{
       classes: {
-        toast: 'rounded-2xl',
+        toast:
+          'rounded-sm border border-border bg-popover text-popover-foreground font-sans shadow-lg',
       },
+      ...props.toastOptions,
     }"
-    v-bind="props"
   >
     <template #success-icon>
-      <CircleCheckIcon class="size-4" />
+      <CircleCheckIcon class="size-4 text-[var(--sev-clean)]" />
     </template>
     <template #info-icon>
-      <InfoIcon class="size-4" />
+      <InfoIcon class="size-4 text-primary" />
     </template>
     <template #warning-icon>
-      <TriangleAlertIcon class="size-4" />
+      <TriangleAlertIcon class="size-4 text-[var(--sev-medium)]" />
     </template>
     <template #error-icon>
-      <OctagonXIcon class="size-4" />
+      <OctagonXIcon class="size-4 text-[var(--sev-critical)]" />
     </template>
     <template #loading-icon>
       <div>

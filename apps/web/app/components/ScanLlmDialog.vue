@@ -15,14 +15,17 @@ const emit = defineEmits<{
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="max-w-sm" :show-close-button="false">
+    <DialogContent
+      class="max-w-sm rounded-sm border-border"
+      :show-close-button="false"
+    >
       <DialogHeader>
-        <DialogTitle class="font-mono">{{ title }}</DialogTitle>
-        <DialogDescription>
+        <DialogTitle class="font-mono text-sm">{{ title }}</DialogTitle>
+        <DialogDescription class="text-xs leading-relaxed">
           Include LLM review
-          <span v-if="llmModel" class="font-mono text-foreground"
-            >({{ llmModel }})</span
-          >
+          <span v-if="llmModel" class="font-mono text-foreground">
+            ({{ llmModel }})
+          </span>
           in this scan?
         </DialogDescription>
       </DialogHeader>
@@ -31,7 +34,7 @@ const emit = defineEmits<{
         <Button
           variant="outline"
           size="sm"
-          class="font-mono"
+          class="font-mono text-xs rounded-sm"
           :disabled="disabled"
           @click="emit('skip')"
         >
@@ -39,7 +42,7 @@ const emit = defineEmits<{
         </Button>
         <Button
           size="sm"
-          class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono"
+          class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-xs rounded-sm"
           :disabled="disabled"
           @click="emit('include')"
         >

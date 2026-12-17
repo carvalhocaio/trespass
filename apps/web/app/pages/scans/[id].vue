@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Clock,
   Code2,
+  Copy,
   ExternalLink,
   Github,
   KeyRound,
   Loader2,
   Package,
   Play,
+  Search,
   Sparkles,
   Square,
+  X,
 } from "lucide-vue-next";
 import { toast } from "vue-sonner";
 
+import { buildFixPrompt } from "@/lib/fix-prompt";
 import type { IssueFinding } from "@/lib/github-issue";
 import { buildIssueUrl, findingContainsSecret } from "@/lib/github-issue";
 
@@ -62,7 +65,11 @@ interface Scan {
   finishedAt: string | null;
   id: string;
   progress: ProgressStep[] | null;
-  repo: { fullName: string; htmlUrl: string | null };
+  repo: {
+    defaultBranch?: string | null;
+    fullName: string;
+    htmlUrl: string | null;
+  };
   repoId: string;
   startedAt: string | null;
   status: "cancelled" | "done" | "error" | "queued" | "running";
@@ -71,12 +78,17 @@ interface Scan {
 
 const notif = useNotification();
 const { hasLlmKey, llmModel, loadLlmStatus } = useLlmStatus();
+const { startScan } = useStartScan();
 
 const scan = ref<Scan | null>(null);
 const findings = ref<Finding[]>([]);
 const loading = ref(true);
 const expandedId = ref<string | null>(null);
 const now = ref(Date.now());
+
+const severityFilter = ref<Severity | "all">("all");
+const categoryFilter = ref<Category | "all">("all");
+const queryFilter = ref("");
 
 let tickInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -162,8 +174,6 @@ async function stopScan() {
     await apiFetch(`/api/scans/${scan.value.id}`, { method: "DELETE" });
     polling.stop();
     toast.success("Scan stopped");
-    // The scan was already cancelled server-side — a refresh failure here
-    // must not be reported as "failed to stop scan".
     await loadScan().catch(() => {
       /* the header will pick up the latest state on next mount */
     });
@@ -185,8 +195,6 @@ function rescan() {
   rescanDialogOpen.value = true;
 }
 
-const { startScan } = useStartScan();
-
 async function executeRescan(withLlm: boolean) {
   if (!scan.value) {
     return;
@@ -206,7 +214,6 @@ const issueRevealsSecret = computed(() =>
   issueFinding.value ? findingContainsSecret(issueFinding.value) : false
 );
 
-/** Asks for confirmation first — the issue is published publicly. */
 function openIssue(finding: Finding): void {
   if (!scan.value) {
     return;
@@ -226,7 +233,72 @@ function publishIssue(): void {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+async function copyFixPrompt(finding: Finding): Promise<void> {
+  if (!scan.value) {
+    return;
+  }
+  const prompt = buildFixPrompt(scan.value.repo.fullName, finding);
+  try {
+    await navigator.clipboard.writeText(prompt);
+    toast.success("Fix prompt copied to clipboard");
+  } catch {
+    toast.error("Could not access clipboard");
+  }
+}
+
+function githubFileUrl(finding: Finding): string | null {
+  if (!(scan.value?.repo.htmlUrl && finding.file)) {
+    return null;
+  }
+  const branch = scan.value.repo.defaultBranch || "main";
+  const lineHash = finding.line ? `#L${finding.line}` : "";
+  return `${scan.value.repo.htmlUrl}/blob/${encodeURIComponent(branch)}/${finding.file}${lineHash}`;
+}
+
 const severityOrder: Severity[] = ["critical", "high", "medium", "low", "info"];
+const categoryTabs: { id: Category | "all"; label: string }[] = [
+  { id: "all", label: "all" },
+  { id: "secret", label: "secrets" },
+  { id: "dependency", label: "deps" },
+  { id: "sast", label: "sast" },
+  { id: "llm", label: "llm" },
+];
+
+const hasActiveFilters = computed(
+  () =>
+    severityFilter.value !== "all" ||
+    categoryFilter.value !== "all" ||
+    queryFilter.value.trim().length > 0
+);
+
+function clearFilters() {
+  severityFilter.value = "all";
+  categoryFilter.value = "all";
+  queryFilter.value = "";
+}
+
+function toggleSeverityFilter(s: Severity) {
+  severityFilter.value = severityFilter.value === s ? "all" : s;
+}
+
+const filteredFindings = computed(() => {
+  const q = queryFilter.value.trim().toLowerCase();
+  return findings.value.filter((f) => {
+    if (severityFilter.value !== "all" && f.severity !== severityFilter.value) {
+      return false;
+    }
+    if (categoryFilter.value !== "all" && f.category !== categoryFilter.value) {
+      return false;
+    }
+    if (q) {
+      const hay = `${f.title} ${f.file ?? ""} ${f.description}`.toLowerCase();
+      if (!hay.includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+});
 
 const findingsBySeverity = computed(() => {
   const out: Record<Severity, Finding[]> = {
@@ -236,7 +308,7 @@ const findingsBySeverity = computed(() => {
     low: [],
     info: [],
   };
-  for (const f of findings.value) {
+  for (const f of filteredFindings.value) {
     out[f.severity].push(f);
   }
   return out;
@@ -249,36 +321,23 @@ const categoryIcon: Record<Category, unknown> = {
   llm: Sparkles,
 };
 
-const severityColors: Record<
-  Severity,
-  { text: string; bg: string; border: string }
-> = {
-  critical: {
-    text: "text-red-400",
-    bg: "bg-red-400/10",
-    border: "border-red-400/30",
-  },
-  high: {
-    text: "text-orange-400",
-    bg: "bg-orange-400/10",
-    border: "border-orange-400/30",
-  },
-  medium: {
-    text: "text-yellow-400",
-    bg: "bg-yellow-400/10",
-    border: "border-yellow-400/30",
-  },
-  low: {
-    text: "text-blue-400",
-    bg: "bg-blue-400/10",
-    border: "border-blue-400/30",
-  },
-  info: {
-    text: "text-muted-foreground",
-    bg: "bg-muted",
-    border: "border-border",
-  },
+const severityTone: Record<Severity, string> = {
+  critical: "var(--sev-critical)",
+  high: "var(--sev-high)",
+  medium: "var(--sev-medium)",
+  low: "var(--sev-low)",
+  info: "var(--sev-info)",
 };
+
+function logDotClass(status: Scan["status"]): string {
+  if (status === "running" || status === "queued") {
+    return "bg-primary animate-[pulse-dot_1.6s_ease-in-out_infinite]";
+  }
+  if (status === "cancelled") {
+    return "bg-[var(--sev-critical)]";
+  }
+  return "bg-[var(--sev-clean)]";
+}
 
 function elapsed(
   start: string | null,
@@ -296,43 +355,53 @@ function elapsed(
 </script>
 
 <template>
-  <div class="container mx-auto px-4 py-8 max-w-4xl">
-    <div class="flex items-center gap-3 mb-6">
-      <Button
-        variant="ghost"
-        size="sm"
-        as-child
-        class="text-muted-foreground hover:text-foreground"
-      >
-        <NuxtLink to="/dashboard">
-          <ArrowLeft class="h-4 w-4 mr-1" />
-          Back
-        </NuxtLink>
-      </Button>
-    </div>
-
+  <div class="container mx-auto px-4 py-8 max-w-5xl">
     <!-- Loading state -->
     <div v-if="loading" class="space-y-4">
-      <div
-        class="h-24 rounded-xl border border-border/50 bg-card animate-pulse"
-      />
-      <div
-        class="h-48 rounded-xl border border-border/50 bg-card animate-pulse"
-      />
+      <nav
+        aria-label="Breadcrumb"
+        class="font-mono text-[11px] text-muted-foreground mb-1 flex items-center gap-1.5"
+      >
+        <NuxtLink
+          to="/dashboard"
+          class="hover:text-foreground transition-colors"
+        >
+          ~/dashboard
+        </NuxtLink>
+        <span aria-hidden="true">/</span>
+        <span class="text-primary">inspection / loading</span>
+      </nav>
+      <div class="h-24 rounded-sm border border-border bg-card animate-pulse" />
+      <div class="h-48 rounded-sm border border-border bg-card animate-pulse" />
     </div>
 
     <template v-else-if="scan">
       <!-- Scan header -->
-      <div class="mb-8">
+      <div class="mb-8 space-y-5">
         <div
-          class="flex flex-col gap-3 mb-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+          class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
         >
           <div>
-            <h1 class="text-2xl font-bold font-mono text-foreground">
+            <nav
+              aria-label="Breadcrumb"
+              class="font-mono text-[11px] text-muted-foreground mb-1 flex items-center gap-1.5"
+            >
+              <NuxtLink
+                to="/dashboard"
+                class="hover:text-foreground transition-colors"
+              >
+                ~/dashboard
+              </NuxtLink>
+              <span aria-hidden="true">/</span>
+              <span class="text-primary">inspection / {{ scan.status }}</span>
+            </nav>
+            <h1
+              class="font-display text-2xl font-bold tracking-tight text-foreground"
+            >
               {{ scan.repo.fullName }}
             </h1>
             <div
-              class="flex items-center gap-3 mt-1.5 text-xs font-mono text-muted-foreground"
+              class="flex items-center gap-3 mt-1.5 text-xs font-mono text-muted-foreground tabular"
             >
               <span class="flex items-center gap-1">
                 <Clock class="h-3.5 w-3.5" />
@@ -344,12 +413,13 @@ function elapsed(
               </span>
             </div>
           </div>
+
           <div class="flex items-center gap-2 w-full sm:w-auto sm:shrink-0">
             <Button
               v-if="scan.status === 'queued' || scan.status === 'running'"
               size="sm"
               variant="outline"
-              class="border-destructive/40 text-destructive hover:bg-destructive/10 font-mono text-xs gap-1.5 flex-1 justify-center sm:flex-none"
+              class="rounded-sm border-destructive/40 text-destructive hover:bg-destructive/10 font-mono text-xs gap-1.5 flex-1 justify-center sm:flex-none"
               :disabled="stopping"
               @click="stopScan"
             >
@@ -358,7 +428,7 @@ function elapsed(
             </Button>
             <Button
               size="sm"
-              class="bg-primary/10 text-primary hover:bg-primary/20 border border-primary/30 font-mono text-xs gap-1.5 flex-1 justify-center sm:flex-none"
+              class="rounded-sm bg-primary/12 text-primary hover:bg-primary/20 border border-primary/35 font-mono text-xs gap-1.5 flex-1 justify-center sm:flex-none"
               :disabled="rescanning || scan.status === 'queued' || scan.status === 'running'"
               @click="rescan"
             >
@@ -375,7 +445,7 @@ function elapsed(
               <Button
                 variant="outline"
                 size="sm"
-                class="border-border/50 font-mono text-xs gap-1.5 w-full justify-center sm:w-auto"
+                class="rounded-sm border-border font-mono text-xs gap-1.5 w-full justify-center sm:w-auto"
               >
                 <ExternalLink class="h-3.5 w-3.5" />
                 GitHub
@@ -384,133 +454,103 @@ function elapsed(
           </div>
         </div>
 
-        <!-- Terminal progress -->
+        <!-- Editorial Inspection Log -->
         <div
           v-if="scan.status === 'queued' || scan.status === 'running' || scan.status === 'cancelled' || (scan.status === 'done' && scan.progress?.length)"
-          class="rounded-xl border border-border/60 bg-[#0d0d0d] overflow-hidden font-mono text-sm"
+          class="rounded-sm border border-border bg-card overflow-hidden font-mono text-xs"
         >
-          <!-- Title bar -->
           <div
-            class="flex items-center gap-2 px-4 py-2.5 border-b border-border/40 bg-[#161616]"
+            class="flex items-center justify-between px-4 py-2.5 border-b border-border bg-background/60 text-[11px] text-muted-foreground"
           >
-            <span class="h-3 w-3 rounded-full bg-red-500/80" />
-            <span class="h-3 w-3 rounded-full bg-yellow-500/80" />
-            <span class="h-3 w-3 rounded-full bg-green-500/80" />
-            <span class="ml-3 text-xs text-muted-foreground">
-              trespass scan {{ scan.repo.fullName }}
-            </span>
+            <div class="flex items-center gap-2">
+              <span
+                class="h-2 w-2 rounded-full"
+                :class="logDotClass(scan.status)"
+              />
+              <span>inspection log — {{ scan.repo.fullName }}</span>
+            </div>
+            <span class="tabular uppercase">{{ scan.status }}</span>
           </div>
 
-          <!-- Output lines -->
-          <div class="px-5 py-4 space-y-1.5">
-            <p class="text-muted-foreground text-xs mb-3">$ trespass scan .</p>
-
-            <!-- Queued placeholder -->
+          <div class="px-4 py-3.5 space-y-2">
             <div
               v-if="scan.status === 'queued'"
-              class="flex items-center gap-2 text-xs text-muted-foreground"
+              class="flex items-center gap-2 text-muted-foreground"
             >
-              <Loader2 class="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span>Waiting to start...</span>
+              <Loader2 class="h-3.5 w-3.5 animate-spin shrink-0 text-primary" />
+              <span>Queued — awaiting runner...</span>
             </div>
 
-            <!-- Progress steps -->
             <div
               v-for="step in (scan.progress ?? [])"
               :key="step.key"
-              class="flex items-start gap-2 text-xs leading-relaxed"
+              class="flex items-start justify-between gap-4 leading-relaxed"
             >
-              <span class="shrink-0 w-3.5 text-center mt-px">
-                <Loader2
-                  v-if="step.status === 'running'"
-                  class="h-3 w-3 animate-spin text-blue-400 inline"
-                />
-                <CheckCircle2
-                  v-else-if="step.status === 'done'"
-                  class="h-3 w-3 text-green-400 inline"
-                />
-                <AlertTriangle
-                  v-else-if="step.status === 'warn'"
-                  class="h-3 w-3 text-yellow-400 inline"
-                />
-                <span v-else class="text-red-400">✗</span>
-              </span>
-              <span
-                :class="step.status === 'running' ? 'text-foreground' : 'text-muted-foreground'"
-              >
-                {{ step.label }}
-                <span v-if="step.detail" class="text-foreground/70">
-                  {{ step.detail }}</span
-                >
+              <div class="flex items-start gap-2 min-w-0">
+                <span class="shrink-0 w-3.5 text-center mt-px">
+                  <Loader2
+                    v-if="step.status === 'running'"
+                    class="h-3 w-3 animate-spin text-primary inline"
+                  />
+                  <CheckCircle2
+                    v-else-if="step.status === 'done'"
+                    class="h-3 w-3 text-[var(--sev-clean)] inline"
+                  />
+                  <AlertTriangle
+                    v-else-if="step.status === 'warn'"
+                    class="h-3 w-3 text-[var(--sev-medium)] inline"
+                  />
+                  <span v-else class="text-[var(--sev-critical)]">✗</span>
+                </span>
                 <span
-                  v-if="step.status === 'running'"
-                  class="inline-block w-1.5 h-3 bg-blue-400/70 ml-0.5 animate-pulse align-middle"
-                />
+                  :class="step.status === 'running' ? 'text-foreground' : 'text-muted-foreground'"
+                >
+                  {{ step.label }}
+                </span>
+              </div>
+              <span
+                v-if="step.detail"
+                class="text-foreground/80 tabular shrink-0"
+              >
+                {{ step.detail }}
               </span>
             </div>
 
-            <!-- Cancelled line -->
             <div
               v-if="scan.status === 'cancelled'"
-              class="mt-3 pt-3 border-t border-border/30 flex items-center gap-2 text-xs text-red-400"
+              class="mt-2 pt-2.5 border-t border-dashed border-border flex items-center gap-2 text-[var(--sev-critical)]"
             >
               <span>✗</span>
-              <span>Scan stopped by user</span>
+              <span>Scan stopped by operator</span>
             </div>
 
-            <!-- Summary line when done -->
-            <template v-if="scan.status === 'done' && scan.summary">
-              <div
-                class="mt-3 pt-3 border-t border-border/30 text-xs font-bold tracking-wide"
+            <div
+              v-if="scan.status === 'done' && scan.summary"
+              class="mt-2 pt-2.5 border-t border-dashed border-border flex flex-wrap items-center justify-between gap-2 tabular"
+            >
+              <span
+                v-if="scan.summary.total === 0"
+                class="text-[var(--sev-clean)] font-semibold"
               >
-                <span v-if="scan.summary.critical > 0" class="text-red-400"
-                  >✗
-                </span>
-                <span v-else class="text-green-400">✓ </span>
-                <span v-if="scan.summary.critical > 0" class="text-red-400"
-                  >{{ scan.summary.critical }}
-                  CRITICAL</span
-                >
-                <span
-                  v-if="scan.summary.critical > 0 && scan.summary.high > 0"
-                  class="text-muted-foreground"
-                >
-                  ·
-                </span>
-                <span v-if="scan.summary.high > 0" class="text-orange-400"
-                  >{{ scan.summary.high }}
-                  HIGH</span
-                >
-                <span
-                  v-if="(scan.summary.critical > 0 || scan.summary.high > 0) && scan.summary.medium > 0"
-                  class="text-muted-foreground"
-                >
-                  ·
-                </span>
-                <span v-if="scan.summary.medium > 0" class="text-yellow-400"
-                  >{{ scan.summary.medium }}
-                  MEDIUM</span
-                >
-                <span
-                  v-if="scan.summary.critical === 0 && scan.summary.high === 0 && scan.summary.medium === 0"
-                  class="text-green-400"
-                  >All clear</span
-                >
-              </div>
-              <p class="text-xs text-muted-foreground mt-1">
-                Run complete in
+                ✓ All clear — zero findings
+              </span>
+              <span v-else class="text-foreground font-semibold">
+                Complete · {{ scan.summary.total }} total finding{{ scan.summary.total === 1 ? "" : "s" }}
+              </span>
+              <span class="text-muted-foreground">
                 {{ elapsed(scan.startedAt, scan.finishedAt, now) }}
-              </p>
-            </template>
+              </span>
+            </div>
           </div>
         </div>
 
+        <!-- Error banner -->
         <div
-          v-else-if="scan.status === 'error'"
-          class="p-4 rounded-xl border border-destructive/30 bg-destructive/10"
+          v-if="scan.status === 'error'"
+          class="p-4 rounded-sm border border-[var(--sev-critical)]/35 bg-[var(--sev-critical)]/10"
         >
           <p
-            class="text-sm font-medium text-destructive flex items-center gap-2"
+            class="text-sm font-medium text-[var(--sev-critical)] flex items-center gap-2"
           >
             <AlertTriangle class="h-4 w-4" />
             Scan failed
@@ -520,16 +560,28 @@ function elapsed(
           </p>
         </div>
 
-        <div v-else-if="scan.summary" class="grid grid-cols-5 gap-2">
-          <div
+        <!-- Clickable Severity Breakdown Cards -->
+        <div v-if="scan.summary" class="grid grid-cols-5 gap-2">
+          <button
             v-for="s in severityOrder"
             :key="s"
-            class="p-3 rounded-xl border text-center"
-            :class="[severityColors[s].bg, severityColors[s].border]"
+            type="button"
+            class="p-3 rounded-sm border text-center transition-colors"
+            :style="{
+              borderColor:
+                severityFilter === s
+                  ? severityTone[s]
+                  : `color-mix(in srgb, ${severityTone[s]} 28%, transparent)`,
+              backgroundColor:
+                severityFilter === s
+                  ? `color-mix(in srgb, ${severityTone[s]} 16%, transparent)`
+                  : `color-mix(in srgb, ${severityTone[s]} 7%, transparent)`,
+            }"
+            @click="toggleSeverityFilter(s)"
           >
             <div
-              class="text-2xl font-bold font-mono"
-              :class="severityColors[s].text"
+              class="text-2xl font-bold font-mono tabular"
+              :style="{ color: severityTone[s] }"
             >
               {{ scan.summary[s] ?? 0 }}
             </div>
@@ -538,31 +590,93 @@ function elapsed(
             >
               {{ s }}
             </div>
-          </div>
+          </button>
         </div>
 
         <div
           v-else-if="scan.status === 'done'"
-          class="flex items-center gap-3 p-4 rounded-xl border border-green-400/20 bg-green-400/5"
+          class="flex items-center gap-3 p-4 rounded-sm border border-[var(--sev-clean)]/30 bg-[var(--sev-clean)]/10"
         >
-          <CheckCircle2 class="h-5 w-5 text-green-400" />
+          <CheckCircle2 class="h-5 w-5 text-[var(--sev-clean)]" />
           <p class="text-sm font-medium text-foreground">
             No issues found — clean repository!
           </p>
         </div>
       </div>
 
+      <!-- Filter Bar -->
+      <div
+        v-if="findings.length > 0"
+        class="mb-6 border border-border bg-card p-3.5 rounded-sm space-y-3"
+      >
+        <div
+          class="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between"
+        >
+          <div class="relative flex-1">
+            <Search
+              class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none"
+            />
+            <Input
+              v-model="queryFilter"
+              placeholder="Filter by file path or title..."
+              class="pl-9 rounded-sm font-mono text-xs bg-background border-border"
+            />
+          </div>
+
+          <div
+            class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]"
+          >
+            <button
+              v-for="cat in categoryTabs"
+              :key="cat.id"
+              type="button"
+              class="px-2.5 py-1 rounded-sm border transition-colors"
+              :class="
+                categoryFilter === cat.id
+                  ? 'border-primary/45 bg-primary/10 text-primary'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+              "
+              @click="categoryFilter = cat.id"
+            >
+              {{ cat.label }}
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="flex items-center justify-between font-mono text-[11px] text-muted-foreground"
+        >
+          <span class="tabular">
+            Showing {{ filteredFindings.length }} of
+            {{ findings.length }}
+            finding{{ findings.length === 1 ? "" : "s" }}
+          </span>
+          <button
+            v-if="hasActiveFilters"
+            type="button"
+            class="inline-flex items-center gap-1 text-primary hover:underline"
+            @click="clearFilters"
+          >
+            <X class="h-3 w-3" />
+            clear filters
+          </button>
+        </div>
+      </div>
+
       <!-- Findings by severity -->
-      <div v-if="findings.length > 0" class="space-y-6">
+      <div
+        v-if="findings.length > 0 && filteredFindings.length === 0"
+        class="border border-border bg-card rounded-sm p-8 text-center font-mono text-xs text-muted-foreground"
+      >
+        No findings match the active filters.
+      </div>
+
+      <div v-else-if="filteredFindings.length > 0" class="space-y-6">
         <div v-for="sev in severityOrder" :key="sev">
           <template v-if="findingsBySeverity[sev].length > 0">
-            <div class="flex items-center gap-2 mb-3">
-              <Badge
-                :class="[severityColors[sev].text, severityColors[sev].bg, severityColors[sev].border, 'border font-mono text-xs uppercase']"
-              >
-                {{ sev }}
-              </Badge>
-              <span class="text-xs text-muted-foreground font-mono">
+            <div class="flex items-center gap-2.5 mb-2.5">
+              <SeverityBadge :severity="sev" />
+              <span class="text-xs text-muted-foreground font-mono tabular">
                 {{ findingsBySeverity[sev].length }}
                 finding{{ findingsBySeverity[sev].length > 1 ? "s" : "" }}
               </span>
@@ -572,45 +686,48 @@ function elapsed(
               <div
                 v-for="f in findingsBySeverity[sev]"
                 :key="f.id"
-                class="rounded-xl border border-border/50 bg-card overflow-hidden"
+                class="rounded-sm border border-border bg-card overflow-hidden"
               >
-                <!-- Finding header -->
                 <button
                   type="button"
-                  class="w-full p-4 flex items-start gap-3 text-left hover:bg-secondary/30 transition-colors"
+                  class="w-full p-4 flex items-start gap-3 text-left hover:bg-secondary/60 transition-colors"
                   @click="expandedId = expandedId === f.id ? null : f.id"
                 >
                   <div
-                    class="shrink-0 h-7 w-7 rounded-md flex items-center justify-center mt-0.5"
-                    :class="[severityColors[f.severity].bg]"
+                    class="shrink-0 h-7 w-7 rounded-sm border flex items-center justify-center mt-0.5"
+                    :style="{
+                      color: severityTone[f.severity],
+                      borderColor: `color-mix(in srgb, ${severityTone[f.severity]} 30%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${severityTone[f.severity]} 10%, transparent)`,
+                    }"
                   >
                     <component
                       :is="categoryIcon[f.category]"
                       class="h-3.5 w-3.5"
-                      :class="severityColors[f.severity].text"
                     />
                   </div>
 
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2">
-                      <span class="font-medium text-sm text-foreground"
-                        >{{ f.title }}</span
-                      >
+                      <span class="font-medium text-sm text-foreground">
+                        {{ f.title }}
+                      </span>
                       <Badge
                         v-if="f.llmEnriched"
                         variant="outline"
-                        class="text-[10px] px-1.5 py-0 border-primary/30 text-primary shrink-0"
+                        class="rounded-sm text-[10px] px-1.5 py-0 border-primary/35 text-primary shrink-0 font-mono"
                       >
                         AI
                       </Badge>
                     </div>
                     <div
                       v-if="f.file"
-                      class="flex items-center gap-1 mt-0.5 text-xs font-mono text-muted-foreground"
+                      class="flex items-center gap-1 mt-0.5 text-xs font-mono text-muted-foreground tabular"
                     >
-                      <Code2 class="h-3 w-3" />
-                      {{ f.file }}
-                      <span v-if="f.line">:{{ f.line }}</span>
+                      <Code2 class="h-3 w-3 shrink-0" />
+                      <span class="truncate">
+                        {{ f.file }}<span v-if="f.line">:{{ f.line }}</span>
+                      </span>
                     </div>
                   </div>
 
@@ -623,33 +740,56 @@ function elapsed(
                 <!-- Expanded details -->
                 <div
                   v-if="expandedId === f.id"
-                  class="px-4 pb-4 space-y-3 border-t border-border/50"
+                  class="px-4 pb-4 space-y-3 border-t border-border"
                 >
-                  <p class="text-sm text-muted-foreground pt-3 leading-relaxed">
+                  <p
+                    class="text-sm text-muted-foreground pt-3 leading-relaxed whitespace-pre-line"
+                  >
                     {{ f.description }}
                   </p>
 
                   <div
                     v-if="f.snippet"
-                    class="rounded-lg bg-background border border-border/50 overflow-hidden"
+                    class="rounded-sm bg-background border border-border overflow-hidden"
                   >
                     <div
-                      class="px-3 py-1.5 border-b border-border/50 flex items-center justify-between"
+                      class="px-3 py-1.5 border-b border-border flex items-center justify-between font-mono text-xs text-muted-foreground"
                     >
-                      <span class="text-xs font-mono text-muted-foreground">
+                      <span class="tabular">
                         {{ f.file }}<span v-if="f.line">:{{ f.line }}</span>
                       </span>
+                      <a
+                        v-if="githubFileUrl(f)"
+                        :href="githubFileUrl(f) ?? '#'"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 text-primary hover:underline"
+                      >
+                        <ExternalLink class="h-3 w-3" />
+                        view on github
+                      </a>
                     </div>
                     <pre
                       class="p-3 text-xs font-mono text-foreground whitespace-pre-wrap break-words leading-relaxed"
                     >{{ f.snippet }}</pre>
                   </div>
+                  <div v-else-if="githubFileUrl(f)" class="text-xs font-mono">
+                    <a
+                      :href="githubFileUrl(f) ?? '#'"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-1.5 text-primary hover:underline"
+                    >
+                      <ExternalLink class="h-3 w-3" />
+                      Open {{ f.file }} on GitHub
+                    </a>
+                  </div>
 
                   <div
-                    class="p-3 rounded-lg bg-primary/5 border border-primary/20"
+                    class="p-3 rounded-sm bg-primary/8 border border-primary/25"
                   >
                     <p
-                      class="text-xs font-mono text-primary mb-1 font-semibold"
+                      class="text-[11px] font-mono text-primary mb-1 font-semibold tracking-wider"
                     >
                       REMEDIATION
                     </p>
@@ -658,15 +798,26 @@ function elapsed(
                     </p>
                   </div>
 
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="w-full gap-2 font-mono text-xs border-border/50 text-muted-foreground hover:text-foreground"
-                    @click.stop="openIssue(f)"
-                  >
-                    <Github class="h-3.5 w-3.5" />
-                    Open GitHub Issue
-                  </Button>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="rounded-sm gap-2 font-mono text-xs border-border text-foreground hover:border-primary/45 hover:text-primary"
+                      @click.stop="copyFixPrompt(f)"
+                    >
+                      <Copy class="h-3.5 w-3.5" />
+                      Copy fix prompt
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="rounded-sm gap-2 font-mono text-xs border-border text-muted-foreground hover:text-foreground"
+                      @click.stop="openIssue(f)"
+                    >
+                      <Github class="h-3.5 w-3.5" />
+                      Open GitHub Issue
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -678,7 +829,7 @@ function elapsed(
     <!-- Error state -->
     <div
       v-else
-      class="p-4 rounded-xl border border-destructive/30 bg-destructive/10"
+      class="p-4 rounded-sm border border-destructive/35 bg-destructive/10"
     >
       <p class="text-sm font-medium text-destructive flex items-center gap-2">
         <AlertTriangle class="h-4 w-4" />

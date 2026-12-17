@@ -1,19 +1,25 @@
 services:
   postgres:
     image: postgres:17-alpine
+    container_name: trespass-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-trespass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trespass}
+      POSTGRES_DB: ${POSTGRES_DB:-trespass}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - trespass_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-trespass} -d ${POSTGRES_DB:-trespass}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 5
 
 volumes:
-  postgres_data:
+  trespass_postgres_data:

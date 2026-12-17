@@ -1,17 +1,28 @@
 import type { PackageManifest } from "@trespass/github";
-
-const NPM_VERSION_STRIP_RE = /^[^\d]*/;
-const PY_DEP_RE = /^([A-Za-z0-9_\-.]+)[>=<!~^]+([A-Za-z0-9._*]+)/;
+import {
+  parseCvssScore,
+  parseTextSeverity,
+  type SeverityLevel,
+  scoreToSeverity,
+} from "./cvss";
+import {
+  extractDependenciesFromManifests,
+  type FindingEcosystem,
+  type ParsedDependency,
+  parsePackageJsonDeps,
+  parseRequirementsTxtDeps,
+} from "./lockfile-parsers";
 
 export interface DepsVuln {
   cveId: string | null;
   description: string;
-  ecosystem: "npm" | "python";
+  ecosystem: FindingEcosystem;
   fixedIn: string | null;
   installedVersion: string;
+  manifestPath: string;
   packageName: string;
   remediation: string;
-  severity: "critical" | "high" | "medium" | "low";
+  severity: SeverityLevel;
   title: string;
 }
 
@@ -23,6 +34,9 @@ interface OsvVuln {
     }[];
   }[];
   aliases?: string[];
+  database_specific?: {
+    severity?: string;
+  };
   details?: string;
   id: string;
   severity?: { type: string; score: string }[];
@@ -33,24 +47,16 @@ interface OsvBatchResult {
   results: { vulns?: OsvVuln[] }[];
 }
 
-/** Maps CVSS scores to our severity enum */
-function cvssToSeverity(score: string | undefined): DepsVuln["severity"] {
-  const n = Number.parseFloat(score ?? "0");
-  if (n >= 9.0) {
-    return "critical";
+function parseSeverity(vuln: OsvVuln): SeverityLevel {
+  const cvss = vuln.severity?.find(
+    (s) => s.type === "CVSS_V3" || s.type === "CVSS_V4"
+  );
+  const cvssScore = parseCvssScore(cvss?.score);
+  if (cvssScore !== null) {
+    return scoreToSeverity(cvssScore);
   }
-  if (n >= 7.0) {
-    return "high";
-  }
-  if (n >= 4.0) {
-    return "medium";
-  }
-  return "low";
-}
 
-function parseSeverity(vuln: OsvVuln): DepsVuln["severity"] {
-  const cvss = vuln.severity?.find((s) => s.type === "CVSS_V3");
-  return cvssToSeverity(cvss?.score);
+  return parseTextSeverity(vuln.database_specific?.severity) ?? "low";
 }
 
 function fixedVersion(vuln: OsvVuln): string | null {
@@ -70,64 +76,83 @@ function findCve(vuln: OsvVuln): string | null {
   return vuln.aliases?.find((a) => a.startsWith("CVE-")) ?? null;
 }
 
-// ─── npm (package.json) ───────────────────────────────────────────────────────
-
-interface NpmPackageJson {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}
-
 export function parseNpmDeps(
   content: string
 ): { name: string; version: string }[] {
-  try {
-    const pkg = JSON.parse(content) as NpmPackageJson;
-    const all = {
-      ...pkg.dependencies,
-      ...pkg.devDependencies,
-    };
-    return Object.entries(all)
-      .map(([name, version]) => ({
-        name,
-        version: version.replace(NPM_VERSION_STRIP_RE, ""),
-      }))
-      .filter((d) => d.version !== "");
-  } catch {
-    return [];
-  }
+  return parsePackageJsonDeps(content).map(({ name, version }) => ({
+    name,
+    version,
+  }));
 }
-
-// ─── Python (requirements.txt) ────────────────────────────────────────────────
 
 export function parsePythonDeps(
   content: string
 ): { name: string; version: string }[] {
-  return content
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#") && !line.startsWith("-"))
-    .map((line) => {
-      const match = PY_DEP_RE.exec(line);
-      if (!match) {
-        return null;
-      }
-      return { name: match[1] ?? "", version: match[2] ?? "" };
-    })
-    .filter((d): d is { name: string; version: string } => d !== null);
+  return parseRequirementsTxtDeps(content).map(({ name, version }) => ({
+    name,
+    version,
+  }));
 }
 
-// ─── OSV batch query ──────────────────────────────────────────────────────────
+// ─── OSV batch query + hydration ──────────────────────────────────────────────
 
 const OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch";
-const BATCH_SIZE = 100; // OSV supports up to 1000 but 100 keeps payloads small
+const OSV_VULN_URL = "https://api.osv.dev/v1/vulns";
+const BATCH_SIZE = 100;
+const HYDRATE_CONCURRENCY = 8;
+const HYDRATE_TIMEOUT_MS = 10_000;
+
+function needsHydration(vuln: OsvVuln): boolean {
+  return !(
+    vuln.summary ||
+    vuln.details ||
+    vuln.affected ||
+    vuln.severity ||
+    vuln.database_specific
+  );
+}
+
+async function fetchOsvVuln(id: string): Promise<OsvVuln | null> {
+  try {
+    const res = await fetch(`${OSV_VULN_URL}/${encodeURIComponent(id)}`, {
+      signal: AbortSignal.timeout(HYDRATE_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return null;
+    }
+    return (await res.json()) as OsvVuln;
+  } catch {
+    return null;
+  }
+}
+
+async function hydrateOsvVulns(ids: string[]): Promise<Map<string, OsvVuln>> {
+  const hydrated = new Map<string, OsvVuln>();
+  const pending = [...new Set(ids)];
+
+  const workers = Array.from(
+    { length: Math.min(HYDRATE_CONCURRENCY, pending.length) },
+    async () => {
+      for (let id = pending.shift(); id !== undefined; id = pending.shift()) {
+        const full = await fetchOsvVuln(id);
+        if (full) {
+          hydrated.set(id, full);
+        }
+      }
+    }
+  );
+
+  await Promise.all(workers);
+  return hydrated;
+}
 
 async function queryOsv(
-  packages: { name: string; version: string; ecosystem: string }[]
-): Promise<Map<string, OsvVuln[]>> {
-  const results = new Map<string, OsvVuln[]>();
+  deps: ParsedDependency[]
+): Promise<{ dep: ParsedDependency; vulns: OsvVuln[] }[]> {
+  const matches: { dep: ParsedDependency; vulns: OsvVuln[] }[] = [];
 
-  for (let i = 0; i < packages.length; i += BATCH_SIZE) {
-    const batch = packages.slice(i, i + BATCH_SIZE);
+  for (let i = 0; i < deps.length; i += BATCH_SIZE) {
+    const batch = deps.slice(i, i + BATCH_SIZE);
     const body = {
       queries: batch.map((p) => ({
         version: p.version,
@@ -147,81 +172,61 @@ async function queryOsv(
 
     const data = (await res.json()) as OsvBatchResult;
     for (let j = 0; j < batch.length; j++) {
-      const pkg = batch[j];
+      const dep = batch[j];
       const vulns = data.results[j]?.vulns ?? [];
-      if (pkg && vulns.length > 0) {
-        results.set(`${pkg.name}@${pkg.version}`, vulns);
+      if (dep && vulns.length > 0) {
+        matches.push({ dep, vulns });
       }
     }
   }
 
-  return results;
+  return matches;
 }
 
-// ─── Public API ───────────────────────────────────────────────────────────────
-
 /**
- * Audits dependency manifests against the OSV.dev vulnerability database.
- * Returns one finding per (package, vuln) pair.
+ * Audits dependency manifests and lockfiles against the OSV.dev vulnerability
+ * database, hydrating minimal batch records via `/v1/vulns/{id}` when needed.
  */
 export async function auditDependencies(
   manifests: PackageManifest[]
 ): Promise<DepsVuln[]> {
-  const npmManifest = manifests.find(
-    (m) => m.type === "npm" && m.path === "package.json"
-  );
-  const pyManifest = manifests.find(
-    (m) => m.type === "python" && m.path === "requirements.txt"
-  );
-
-  const packages: { name: string; version: string; ecosystem: string }[] = [];
-  const ecosystemByName = new Map<string, "npm" | "python">();
-
-  if (npmManifest) {
-    for (const dep of parseNpmDeps(npmManifest.content)) {
-      packages.push({ ...dep, ecosystem: "npm" });
-      ecosystemByName.set(dep.name, "npm");
-    }
-  }
-
-  if (pyManifest) {
-    for (const dep of parsePythonDeps(pyManifest.content)) {
-      packages.push({ ...dep, ecosystem: "PyPI" });
-      ecosystemByName.set(dep.name, "python");
-    }
-  }
-
-  if (packages.length === 0) {
+  const deps = extractDependenciesFromManifests(manifests);
+  if (deps.length === 0) {
     return [];
   }
 
-  const osvResults = await queryOsv(packages);
+  const rawMatches = await queryOsv(deps);
+  const toHydrate = rawMatches
+    .flatMap((m) => m.vulns)
+    .filter(needsHydration)
+    .map((v) => v.id);
+
+  const hydratedMap =
+    toHydrate.length > 0
+      ? await hydrateOsvVulns(toHydrate)
+      : new Map<string, OsvVuln>();
+
   const findings: DepsVuln[] = [];
-
-  for (const [key, vulns] of osvResults) {
-    // Split on the LAST "@" — scoped npm packages (e.g. "@babel/core") have
-    // a leading "@" of their own, so a naive key.split("@") would return
-    // the wrong name/version pair for them.
-    const at = key.lastIndexOf("@");
-    const pkgName = key.slice(0, at);
-    const version = key.slice(at + 1);
-    const ecosystem = ecosystemByName.get(pkgName) ?? "npm";
-
-    for (const vuln of vulns) {
+  for (const { dep, vulns } of rawMatches) {
+    for (const rawVuln of vulns) {
+      const hydrated = hydratedMap.get(rawVuln.id);
+      const vuln = hydrated ? { ...rawVuln, ...hydrated } : rawVuln;
       const fixed = fixedVersion(vuln);
+
       findings.push({
-        packageName: pkgName,
-        installedVersion: version,
-        ecosystem,
+        packageName: dep.name,
+        installedVersion: dep.version,
+        ecosystem: dep.findingEcosystem,
+        manifestPath: dep.manifestPath,
         severity: parseSeverity(vuln),
-        title: vuln.summary ?? `Vulnerability in ${pkgName}`,
+        title: vuln.summary ?? `Vulnerability in ${dep.name}`,
         description:
           vuln.details ?? vuln.summary ?? "See OSV entry for details.",
         cveId: findCve(vuln),
         fixedIn: fixed,
         remediation: fixed
-          ? `Update ${pkgName} to version ${fixed} or later.`
-          : `Review ${vuln.id} and update ${pkgName} to a patched version.`,
+          ? `Update ${dep.name} to version ${fixed} or later.`
+          : `Review ${vuln.id} and update ${dep.name} to a patched version.`,
       });
     }
   }

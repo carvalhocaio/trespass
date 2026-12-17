@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckIcon } from "@lucide/vue";
+import { CheckIcon } from "lucide-vue-next";
 import { reactiveOmit } from "@vueuse/core";
 import type {
   DropdownMenuCheckboxItemEmits,

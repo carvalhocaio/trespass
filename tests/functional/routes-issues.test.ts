@@ -5,6 +5,10 @@ import { TEST_ENV } from "../helpers/env-mock";
 const MOCK_USER = { id: "user-1", email: "test@example.com", name: "Test" };
 const MOCK_SESSION = { id: "session-1", userId: "user-1" };
 
+const authSpies = vi.hoisted(() => ({
+  getAccessToken: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@trespass/auth", () => ({
   auth: {
     handler: vi.fn(),
@@ -13,6 +17,7 @@ vi.mock("@trespass/auth", () => ({
         user: MOCK_USER,
         session: MOCK_SESSION,
       }),
+      getAccessToken: authSpies.getAccessToken,
     },
   },
 }));
@@ -59,7 +64,8 @@ vi.mock("@trespass/github", () => ({
 
 const { GitHubApiError } = githubSpies;
 
-const OWNED_REPO = { id: "repo-1" };
+const OWNED_REPO = { id: "repo-1", isPrivate: false };
+const OWNED_PRIVATE_REPO = { id: "repo-2", isPrivate: true };
 
 const dbHolder = vi.hoisted(() => ({
   db: undefined as DbMock | undefined,
@@ -79,6 +85,7 @@ describe("functional: GET /api/github/:owner/:repo/issues/check with a configure
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authSpies.getAccessToken.mockResolvedValue(null);
     dbHolder.db = createDbMock();
   });
 
@@ -94,7 +101,7 @@ describe("functional: GET /api/github/:owner/:repo/issues/check with a configure
     expect(githubSpies.checkForDuplicateIssue).not.toHaveBeenCalled();
   });
 
-  it("returns an empty result when the user has no PAT configured", async () => {
+  it("returns an empty result when neither PAT nor OAuth token is available", async () => {
     dbHolder.db = createDbMock({ selectResults: [[OWNED_REPO], []] });
 
     const res = await app.request(
@@ -109,6 +116,36 @@ describe("functional: GET /api/github/:owner/:repo/issues/check with a configure
       issueUrl: null,
     });
     expect(githubSpies.checkForDuplicateIssue).not.toHaveBeenCalled();
+  });
+
+  it("skips duplicate check for a private repo when only OAuth token is available", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
+    dbHolder.db = createDbMock({ selectResults: [[OWNED_PRIVATE_REPO], []] });
+
+    const res = await app.request(
+      "/api/github/owner/private/issues/check?title=Test"
+    );
+
+    expect(res.status).toBe(200);
+    expect(githubSpies.checkForDuplicateIssue).not.toHaveBeenCalled();
+  });
+
+  it("uses OAuth fallback on a public repo when PAT is absent", async () => {
+    authSpies.getAccessToken.mockResolvedValue({ accessToken: "gho_oauth" });
+    dbHolder.db = createDbMock({ selectResults: [[OWNED_REPO], []] });
+    githubSpies.checkForDuplicateIssue.mockResolvedValue({
+      duplicate: false,
+      isOpen: null,
+      issueNumber: null,
+      issueUrl: null,
+    });
+
+    const res = await app.request(
+      "/api/github/owner/repo/issues/check?title=Test"
+    );
+
+    expect(res.status).toBe(200);
+    expect(githubSpies.createOctokit).toHaveBeenCalledWith("gho_oauth");
   });
 
   it("decrypts the PAT and returns the duplicate-check result", async () => {

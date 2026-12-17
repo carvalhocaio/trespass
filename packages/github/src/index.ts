@@ -3,6 +3,11 @@ export type { Octokit } from "@octokit/rest";
 import { retry } from "@octokit/plugin-retry";
 import { throttling } from "@octokit/plugin-throttling";
 import { Octokit } from "@octokit/rest";
+import {
+  type ExtractTarOptions,
+  type ExtractTarResult,
+  extractTarGz,
+} from "./tar";
 
 export interface RepoInfo {
   defaultBranch: string;
@@ -156,11 +161,17 @@ export function createOctokit(pat: string): Octokit {
 }
 
 /**
- * Lists all repositories accessible to the authenticated user,
- * including private repos when using a PAT with `repo` scope.
+ * Lists all repositories accessible to the authenticated user.
+ * Uses `visibility: "all"` by default (includes private repos when using a PAT
+ * with `repo` scope); pass `{ visibility: "public" }` when syncing with an
+ * OAuth login token that only has public read access.
  */
-export async function listUserRepos(octokit: Octokit): Promise<RepoInfo[]> {
+export async function listUserRepos(
+  octokit: Octokit,
+  options?: { visibility?: "all" | "public" }
+): Promise<RepoInfo[]> {
   const repos: RepoInfo[] = [];
+  const visibility = options?.visibility ?? "all";
   let page = 1;
 
   while (true) {
@@ -169,6 +180,7 @@ export async function listUserRepos(octokit: Octokit): Promise<RepoInfo[]> {
       page,
       sort: "updated",
       affiliation: "owner,collaborator,organization_member",
+      visibility,
     });
 
     for (const repo of data) {
@@ -260,11 +272,80 @@ export async function getFileContent(
 
 const MANIFEST_PATHS: Record<PackageManifest["type"], string[]> = {
   npm: ["package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"],
-  python: ["requirements.txt", "Pipfile", "pyproject.toml", "setup.py"],
+  python: [
+    "requirements.txt",
+    "Pipfile",
+    "pyproject.toml",
+    "setup.py",
+    "uv.lock",
+    "poetry.lock",
+  ],
   go: ["go.mod", "go.sum"],
   cargo: ["Cargo.toml", "Cargo.lock"],
   composer: ["composer.json", "composer.lock"],
 };
+
+export const MANIFEST_BASENAMES = new Map<string, PackageManifest["type"]>(
+  Object.entries(MANIFEST_PATHS).flatMap(([type, names]) =>
+    names.map((name) => [name, type as PackageManifest["type"]] as const)
+  )
+);
+
+/**
+ * Returns the package ecosystem when `filePath` is a supported dependency
+ * manifest or lockfile at any directory depth.
+ */
+export function detectManifestType(
+  filePath: string
+): PackageManifest["type"] | null {
+  const slashIdx = filePath.lastIndexOf("/");
+  const baseName = slashIdx === -1 ? filePath : filePath.slice(slashIdx + 1);
+  return MANIFEST_BASENAMES.get(baseName) ?? null;
+}
+
+function toUint8Array(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) {
+    return data;
+  }
+  if (data instanceof ArrayBuffer) {
+    return new Uint8Array(data);
+  }
+  throw new GitHubApiError(
+    "GitHub API returned an unexpected archive payload",
+    null,
+    data
+  );
+}
+
+/**
+ * Downloads and extracts a repository's tarball archive in a single API call.
+ * Throws {@link ArchiveLimitError} if size limits are exceeded, or
+ * {@link GitHubApiError} if the GitHub request itself fails.
+ */
+export async function downloadRepoArchive(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  ref: string,
+  options: ExtractTarOptions = {}
+): Promise<ExtractTarResult> {
+  let raw: unknown;
+  try {
+    const res = await octokit.rest.repos.downloadTarballArchive({
+      owner,
+      repo,
+      ref,
+    });
+    raw = res.data;
+  } catch (error) {
+    throw asGitHubApiError(
+      error,
+      `downloadTarballArchive ${owner}/${repo}@${ref}`
+    );
+  }
+
+  return extractTarGz(toUint8Array(raw), options);
+}
 
 /**
  * Fetches all dependency manifest files present in the repository root.

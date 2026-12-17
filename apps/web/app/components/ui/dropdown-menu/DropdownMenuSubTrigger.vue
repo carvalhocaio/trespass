@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRightIcon } from "@lucide/vue";
+import { ChevronRightIcon } from "lucide-vue-next";
 import { reactiveOmit } from "@vueuse/core";
 import type { DropdownMenuSubTriggerProps } from "reka-ui";
 import { DropdownMenuSubTrigger, useForwardProps } from "reka-ui";

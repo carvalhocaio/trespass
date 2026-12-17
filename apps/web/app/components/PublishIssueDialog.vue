@@ -18,13 +18,13 @@ const emit = defineEmits<{
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="max-w-md">
+    <DialogContent class="max-w-md rounded-sm border-border">
       <DialogHeader>
-        <DialogTitle class="font-mono flex items-center gap-2">
-          <AlertTriangle class="h-4 w-4 text-yellow-400" />
+        <DialogTitle class="font-mono text-sm flex items-center gap-2">
+          <AlertTriangle class="h-4 w-4 text-[var(--sev-medium)]" />
           Publish this finding?
         </DialogTitle>
-        <DialogDescription>
+        <DialogDescription class="text-xs leading-relaxed">
           Trespass will open GitHub's new issue form for
           <span class="font-mono text-foreground">{{ repoFullName }}</span>
           pre-filled with
@@ -36,10 +36,12 @@ const emit = defineEmits<{
 
       <p
         v-if="containsSecret"
-        class="rounded-md border border-yellow-400/30 bg-yellow-400/10 p-3 text-xs text-yellow-200 leading-relaxed"
+        class="rounded-sm border border-[var(--sev-medium)]/35 bg-[var(--sev-medium)]/10 p-3 text-xs text-foreground leading-relaxed"
       >
         This is a secret finding, so the matched line is replaced with
-        <span class="font-mono">{{ SECRET_SNIPPET_PLACEHOLDER }}</span>
+        <span class="font-mono font-semibold"
+          >{{ SECRET_SNIPPET_PLACEHOLDER }}</span
+        >
         — the credential is never sent to GitHub. Revoke and rotate it instead
         of describing it in the issue.
       </p>
@@ -48,14 +50,14 @@ const emit = defineEmits<{
         <Button
           variant="outline"
           size="sm"
-          class="font-mono"
+          class="font-mono text-xs rounded-sm"
           @click="emit('update:open', false)"
         >
           Cancel
         </Button>
         <Button
           size="sm"
-          class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono"
+          class="bg-primary text-primary-foreground hover:bg-primary/90 font-mono text-xs rounded-sm"
           @click="emit('confirm')"
         >
           Open on GitHub

@@ -1,4 +1,5 @@
 import { toast } from "vue-sonner";
+import { readApiErrorMessage } from "../lib/api-error";
 
 /**
  * Starts a scan and navigates to its results page. Shared by the dashboard
@@ -17,8 +18,8 @@ export function useStartScan() {
       });
       await navigateTo(`/scans/${res.scan.id}`);
       return true;
-    } catch {
-      toast.error("Failed to start scan");
+    } catch (err) {
+      toast.error(readApiErrorMessage(err, "Failed to start scan"));
       return false;
     }
   }

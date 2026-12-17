@@ -42,7 +42,8 @@ export class UnsupportedModelError extends Error {
 }
 
 /** Letters, digits, dots, underscores and hyphens — no URL metacharacters. */
-const SAFE_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+export const SAFE_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+const LLM_TEST_TIMEOUT_MS = 10_000;
 
 const CODE_FENCE_START = /^```(?:json)?\s*/im;
 const CODE_FENCE_END = /\s*```\s*$/m;
@@ -247,6 +248,51 @@ function callLlm(config: LlmConfig, userMessage: string): Promise<string> {
       return callGoogle(config, userMessage);
     default:
       throw new Error(`Unsupported LLM provider: ${config.provider}`);
+  }
+}
+
+/**
+ * Lightweight connectivity check against the configured LLM provider.
+ * Throws if credentials or model selection are rejected by the provider.
+ */
+export async function testLlmConfig(config: LlmConfig): Promise<void> {
+  assertSafeModelName(config.model);
+
+  let res: Response;
+  if (config.provider === "openai") {
+    res = await fetchWithTimeout(
+      `https://api.openai.com/v1/models/${config.model}`,
+      { headers: { Authorization: `Bearer ${config.apiKey}` } },
+      LLM_TEST_TIMEOUT_MS
+    );
+  } else if (config.provider === "anthropic") {
+    res = await fetchWithTimeout(
+      "https://api.anthropic.com/v1/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": config.apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: config.model,
+          max_tokens: 1,
+          messages: [{ role: "user", content: "ok" }],
+        }),
+      },
+      LLM_TEST_TIMEOUT_MS
+    );
+  } else {
+    res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${config.model}`,
+      { headers: { "x-goog-api-key": config.apiKey } },
+      LLM_TEST_TIMEOUT_MS
+    );
+  }
+
+  if (!res.ok) {
+    throw new Error(`${config.provider} API error (HTTP ${res.status})`);
   }
 }
 

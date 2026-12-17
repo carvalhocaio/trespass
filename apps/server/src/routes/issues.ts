@@ -1,7 +1,5 @@
-import { createCrypto } from "@trespass/crypto";
 import { createDb } from "@trespass/db";
 import { repository, userSecret } from "@trespass/db/schema/app";
-import { env } from "@trespass/env/server";
 import {
   checkForDuplicateIssue,
   createOctokit,
@@ -11,9 +9,8 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 
+import { resolveGitHubToken } from "../lib/github-token";
 import type { AppEnv } from "../types";
-
-const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
 
 const GITHUB_STATUS_UNAUTHORIZED = 401;
 const GITHUB_STATUS_FORBIDDEN = 403;
@@ -55,10 +52,10 @@ export const issuesRoute = new Hono<AppEnv>().get(
 
     const db = createDb();
 
-    // The user's PAT may only be pointed at repos they have synced — an
-    // arbitrary owner/repo from the URL would turn this into a proxy.
+    // The user's credentials may only be pointed at repos they have synced —
+    // an arbitrary owner/repo from the URL would turn this into a proxy.
     const [ownedRepo] = await db
-      .select({ id: repository.id })
+      .select({ id: repository.id, isPrivate: repository.isPrivate })
       .from(repository)
       .where(
         and(
@@ -78,7 +75,12 @@ export const issuesRoute = new Hono<AppEnv>().get(
       .where(eq(userSecret.userId, user.id))
       .limit(1);
 
-    if (!secret?.githubPatEnc) {
+    const resolved = await resolveGitHubToken(
+      secret,
+      user.id,
+      c.req.raw.headers
+    );
+    if (!resolved || (ownedRepo.isPrivate && resolved.source !== "pat")) {
       return c.json({
         duplicate: false,
         isOpen: null,
@@ -87,8 +89,7 @@ export const issuesRoute = new Hono<AppEnv>().get(
       });
     }
 
-    const pat = crypto.decrypt(secret.githubPatEnc);
-    const octokit = createOctokit(pat);
+    const octokit = createOctokit(resolved.token);
 
     try {
       const result = await checkForDuplicateIssue(octokit, owner, repo, title);

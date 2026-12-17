@@ -1,22 +1,29 @@
 import { createDb } from "@trespass/db";
 import { finding, scan } from "@trespass/db/schema/app";
-import type { TreeEntry } from "@trespass/github";
+import type { PackageManifest, TreeEntry } from "@trespass/github";
 import {
   createOctokit,
+  detectManifestType,
+  downloadRepoArchive,
   GitHubApiError,
   getFileContent,
   getFileTree,
   getPackageManifests,
 } from "@trespass/github";
+import {
+  type ArchiveFile,
+  ArchiveLimitError,
+  type ExtractTarResult,
+} from "@trespass/github/tar";
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { z } from "zod";
 
 import { logger } from "../../lib/logger";
 import { toRedactedMessage } from "../../lib/redact";
 import { auditDependencies } from "./deps-auditor";
 import type { LlmConfig } from "./llm-reviewer";
 import { reviewFileWithLlm } from "./llm-reviewer";
+import { extractDependenciesFromManifests } from "./lockfile-parsers";
 import { scanFileForPatterns } from "./sast-patterns";
 import { scanFileForSecrets } from "./secrets-detector";
 
@@ -56,12 +63,23 @@ const SKIP_PATH_PATTERNS = [
   /venv\//,
 ];
 
+function isSkippedPath(path: string): boolean {
+  return SKIP_PATH_PATTERNS.some((p) => p.test(path));
+}
+
 function shouldScan(path: string): boolean {
-  if (SKIP_PATH_PATTERNS.some((p) => p.test(path))) {
+  if (isSkippedPath(path)) {
     return false;
   }
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   return SCANNABLE_EXTENSIONS.has(ext);
+}
+
+function shouldExtractFromArchive(path: string): boolean {
+  if (isSkippedPath(path)) {
+    return false;
+  }
+  return shouldScan(path) || detectManifestType(path) !== null;
 }
 
 const LLM_PRIORITY_PATTERNS = [
@@ -150,37 +168,20 @@ async function updateLastProgress(
   return next;
 }
 
-async function insertFinding(db: Db, row: FindingRow): Promise<void> {
-  await db.insert(finding).values({ id: nanoid(), ...row });
-}
+const FINDING_BATCH_SIZE = 50;
+const CANCEL_CHECK_INTERVAL = 25;
 
-const manifestSchema = z.object({
-  dependencies: z.record(z.string(), z.string()).optional(),
-  devDependencies: z.record(z.string(), z.string()).optional(),
-  install_requires: z.record(z.string(), z.string()).optional(),
-});
-
-function countManifestPackages(manifests: { content: string }[]): number {
-  return manifests.reduce((acc, m) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(m.content);
-    } catch {
-      return acc;
-    }
-
-    const result = manifestSchema.safeParse(parsed);
-    if (!result.success) {
-      return acc;
-    }
-
-    const deps = {
-      ...result.data.dependencies,
-      ...result.data.devDependencies,
-      ...result.data.install_requires,
-    };
-    return acc + Object.keys(deps).length;
-  }, 0);
+async function insertFindingsBatch(
+  db: Db,
+  rows: FindingRow[],
+  chunkSize = FINDING_BATCH_SIZE
+): Promise<void> {
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows
+      .slice(i, i + chunkSize)
+      .map((r) => ({ id: nanoid(), ...r }));
+    await db.insert(finding).values(chunk);
+  }
 }
 
 interface ScanInput {
@@ -194,12 +195,59 @@ interface ScanInput {
   userId: string;
 }
 
-async function scanCodeFile(
-  db: Db,
+function scanCodeContent(
+  content: string,
+  filePath: string,
+  input: ScanInput
+): { findings: FindingRow[]; hasFindings: boolean } {
+  const base = {
+    scanId: input.scanId,
+    repoId: input.repoId,
+    userId: input.userId,
+    file: filePath,
+    llmEnriched: false as const,
+  };
+
+  const rows: FindingRow[] = [];
+
+  for (const m of scanFileForSecrets(content, filePath)) {
+    rows.push({
+      ...base,
+      category: "secret",
+      severity: m.severity,
+      title: m.title,
+      description: m.description,
+      line: m.line,
+      snippet: m.snippet,
+      remediation: m.remediation,
+    });
+  }
+
+  for (const m of scanFileForPatterns(content, filePath)) {
+    rows.push({
+      ...base,
+      category: "sast",
+      severity: m.severity,
+      title: m.title,
+      description: m.description,
+      line: m.line,
+      snippet: m.snippet,
+      remediation: m.remediation,
+    });
+  }
+
+  return { findings: rows, hasFindings: rows.length > 0 };
+}
+
+async function fetchAndScanFile(
   octokit: ReturnType<typeof createOctokit>,
   filePath: string,
   input: ScanInput
-): Promise<{ content: string; hasFindings: boolean } | null> {
+): Promise<{
+  content: string;
+  findings: FindingRow[];
+  hasFindings: boolean;
+} | null> {
   let content: string | null;
   try {
     content = await getFileContent(
@@ -222,46 +270,8 @@ async function scanCodeFile(
     return null;
   }
 
-  const base = {
-    scanId: input.scanId,
-    repoId: input.repoId,
-    userId: input.userId,
-    file: filePath,
-    llmEnriched: false as const,
-  };
-
-  const secretMatches = scanFileForSecrets(content, filePath);
-  for (const m of secretMatches) {
-    await insertFinding(db, {
-      ...base,
-      category: "secret",
-      severity: m.severity,
-      title: m.title,
-      description: m.description,
-      line: m.line,
-      snippet: m.snippet,
-      remediation: m.remediation,
-    });
-  }
-
-  const sastMatches = scanFileForPatterns(content, filePath);
-  for (const m of sastMatches) {
-    await insertFinding(db, {
-      ...base,
-      category: "sast",
-      severity: m.severity,
-      title: m.title,
-      description: m.description,
-      line: m.line,
-      snippet: m.snippet,
-      remediation: m.remediation,
-    });
-  }
-
-  return {
-    content,
-    hasFindings: secretMatches.length > 0 || sastMatches.length > 0,
-  };
+  const result = scanCodeContent(content, filePath, input);
+  return { content, ...result };
 }
 
 const LLM_PHASE_TIMEOUT_MS = 180_000; // 3 minutes hard cap
@@ -299,25 +309,24 @@ async function runLlmPhase(
         if (error) {
           lastError = error;
         }
-        for (const f of llmFindings) {
-          if (aborted) {
-            return;
-          }
-          await insertFinding(db, {
-            scanId: input.scanId,
-            repoId: input.repoId,
-            userId: input.userId,
-            category: "llm",
-            severity: f.severity,
-            title: f.title,
-            description: f.description,
-            file: f.file,
-            line: f.line,
-            snippet: f.snippet,
-            remediation: f.remediation,
-            llmEnriched: true,
-          });
+        if (aborted) {
+          return;
         }
+        const rows: FindingRow[] = llmFindings.map((f) => ({
+          scanId: input.scanId,
+          repoId: input.repoId,
+          userId: input.userId,
+          category: "llm",
+          severity: f.severity,
+          title: f.title,
+          description: f.description,
+          file: f.file,
+          line: f.line,
+          snippet: f.snippet,
+          remediation: f.remediation,
+          llmEnriched: true,
+        }));
+        await insertFindingsBatch(db, rows);
       }
     }
   );
@@ -336,10 +345,9 @@ async function runLlmPhase(
 
 async function phaseDepAudit(
   db: Db,
-  octokit: ReturnType<typeof createOctokit>,
   input: ScanInput,
   steps: ProgressStep[],
-  knownPaths: Set<string>
+  manifests: PackageManifest[]
 ): Promise<ProgressStep[]> {
   let s = await pushProgress(db, input.scanId, steps, {
     key: "audit_deps",
@@ -347,13 +355,8 @@ async function phaseDepAudit(
     status: "running",
     detail: null,
   });
-  const manifests = await getPackageManifests(
-    octokit,
-    input.owner,
-    input.repoName,
-    knownPaths
-  );
-  const totalPackages = countManifestPackages(manifests);
+
+  const totalPackages = extractDependenciesFromManifests(manifests).length;
   const depsVulns = await auditDependencies(manifests);
   s = await updateLastProgress(db, input.scanId, s, {
     status: depsVulns.length > 0 ? "warn" : "done",
@@ -362,33 +365,104 @@ async function phaseDepAudit(
         ? `${totalPackages} packages · ${depsVulns.length} vulnerable`
         : `${depsVulns.length} vulnerabilities`,
   });
-  for (const vuln of depsVulns) {
-    await insertFinding(db, {
-      scanId: input.scanId,
-      repoId: input.repoId,
-      userId: input.userId,
-      category: "dependency",
-      severity: vuln.severity,
-      title: vuln.title,
-      description: [
-        vuln.description,
-        vuln.cveId ? `CVE: ${vuln.cveId}` : null,
-        `Package: ${vuln.packageName}@${vuln.installedVersion}`,
-        vuln.fixedIn ? `Fixed in: ${vuln.fixedIn}` : null,
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      file: vuln.ecosystem === "npm" ? "package.json" : "requirements.txt",
-      line: null,
-      snippet: null,
-      remediation: vuln.remediation,
-      llmEnriched: false,
-    });
-  }
+
+  const rows: FindingRow[] = depsVulns.map((vuln) => ({
+    scanId: input.scanId,
+    repoId: input.repoId,
+    userId: input.userId,
+    category: "dependency",
+    severity: vuln.severity,
+    title: vuln.title,
+    description: [
+      vuln.description,
+      vuln.cveId ? `CVE: ${vuln.cveId}` : null,
+      `Package: ${vuln.packageName}@${vuln.installedVersion}`,
+      vuln.fixedIn ? `Fixed in: ${vuln.fixedIn}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    file: vuln.manifestPath,
+    line: null,
+    snippet: null,
+    remediation: vuln.remediation,
+    llmEnriched: false,
+  }));
+
+  await insertFindingsBatch(db, rows);
   return s;
 }
 
-async function phaseCodeScan(
+async function phaseArchiveCodeScan(
+  db: Db,
+  input: ScanInput,
+  steps: ProgressStep[],
+  totalFiles: number,
+  codeFiles: ArchiveFile[]
+): Promise<{
+  filesScanned: number;
+  llmQueue: { path: string; content: string }[];
+  steps: ProgressStep[];
+}> {
+  let s = await pushProgress(db, input.scanId, steps, {
+    key: "fetch_tree",
+    label: "Downloading archive...",
+    status: "done",
+    detail: `${totalFiles} files · ${codeFiles.length} scannable`,
+  });
+
+  s = await pushProgress(db, input.scanId, s, {
+    key: "scan_code",
+    label: "Scanning code patterns...",
+    status: "running",
+    detail: null,
+  });
+
+  let filesScanned = 0;
+  let filesWithFindings = 0;
+  const llmQueue: { path: string; content: string }[] = [];
+  const pendingRows: FindingRow[] = [];
+
+  try {
+    for (const [i, file] of codeFiles.entries()) {
+      if (i > 0 && i % CANCEL_CHECK_INTERVAL === 0) {
+        await checkCancelled(db, input.scanId);
+      }
+      if (!file.content) {
+        continue;
+      }
+      const result = scanCodeContent(file.content, file.path, input);
+      filesScanned++;
+      if (result.hasFindings) {
+        filesWithFindings++;
+        pendingRows.push(...result.findings);
+      }
+      if (
+        input.llmConfig &&
+        (result.hasFindings || isLlmPriorityFile(file.path))
+      ) {
+        llmQueue.push({ path: file.path, content: file.content });
+      }
+    }
+    await checkCancelled(db, input.scanId);
+  } catch (err) {
+    if (err instanceof ScanCancelledError) {
+      await updateLastProgress(db, input.scanId, s, {
+        status: "error",
+        detail: "interrupted",
+      });
+    }
+    throw err;
+  }
+
+  await insertFindingsBatch(db, pendingRows);
+  s = await updateLastProgress(db, input.scanId, s, {
+    status: filesWithFindings > 0 ? "warn" : "done",
+    detail: `${filesScanned} files · ${filesWithFindings} flagged`,
+  });
+  return { steps: s, filesScanned, llmQueue };
+}
+
+async function phaseTreeCodeScan(
   db: Db,
   octokit: ReturnType<typeof createOctokit>,
   input: ScanInput,
@@ -419,19 +493,23 @@ async function phaseCodeScan(
     status: "running",
     detail: null,
   });
+
   let filesScanned = 0;
   let filesWithFindings = 0;
   const llmQueue: { path: string; content: string }[] = [];
+  const pendingRows: FindingRow[] = [];
+
   try {
     for (const file of scannableFiles) {
       await checkCancelled(db, input.scanId);
-      const result = await scanCodeFile(db, octokit, file.path, input);
+      const result = await fetchAndScanFile(octokit, file.path, input);
       if (!result) {
         continue;
       }
       filesScanned++;
       if (result.hasFindings) {
         filesWithFindings++;
+        pendingRows.push(...result.findings);
       }
       if (
         input.llmConfig &&
@@ -449,11 +527,62 @@ async function phaseCodeScan(
     }
     throw err;
   }
+
+  await insertFindingsBatch(db, pendingRows);
   s = await updateLastProgress(db, input.scanId, s, {
     status: filesWithFindings > 0 ? "warn" : "done",
     detail: `${filesScanned} files · ${filesWithFindings} flagged`,
   });
   return { steps: s, filesScanned, llmQueue };
+}
+
+async function tryDownloadArchive(
+  octokit: ReturnType<typeof createOctokit>,
+  input: ScanInput
+): Promise<ExtractTarResult | null> {
+  try {
+    const archive = await downloadRepoArchive(
+      octokit,
+      input.owner,
+      input.repoName,
+      input.defaultBranch,
+      { shouldExtract: shouldExtractFromArchive }
+    );
+    return archive ?? null;
+  } catch (err) {
+    if (err instanceof ArchiveLimitError) {
+      logger.warn(
+        { scanId: input.scanId, reason: err.message },
+        "archive exceeded limit — falling back to git tree scan"
+      );
+      return null;
+    }
+    throw err;
+  }
+}
+
+function partitionArchiveFiles(archive: ExtractTarResult): {
+  codeFiles: ArchiveFile[];
+  manifests: PackageManifest[];
+} {
+  const manifests: PackageManifest[] = [];
+  const codeFiles: ArchiveFile[] = [];
+
+  for (const file of archive.files) {
+    const manifestType = detectManifestType(file.path);
+    if (manifestType) {
+      manifests.push({
+        type: manifestType,
+        path: file.path,
+        content: file.content,
+      });
+    }
+    if (shouldScan(file.path)) {
+      codeFiles.push(file);
+    }
+  }
+
+  return { manifests, codeFiles };
 }
 
 export async function runScan(input: ScanInput): Promise<void> {
@@ -466,24 +595,56 @@ export async function runScan(input: ScanInput): Promise<void> {
 
   try {
     const octokit = createOctokit(input.pat);
+    const archive = await tryDownloadArchive(octokit, input);
 
-    const tree = await getFileTree(
-      octokit,
-      input.owner,
-      input.repoName,
-      input.defaultBranch
-    );
-    const knownPaths = new Set(tree.map((e) => e.path));
+    let steps: ProgressStep[];
+    let filesScanned: number;
+    let llmQueue: { path: string; content: string }[];
 
-    let steps = await phaseDepAudit(db, octokit, input, [], knownPaths);
-    await checkCancelled(db, input.scanId);
+    if (archive) {
+      const { manifests, codeFiles } = partitionArchiveFiles(archive);
+      steps = await phaseDepAudit(db, input, [], manifests);
+      await checkCancelled(db, input.scanId);
 
-    const {
-      steps: steps2,
-      filesScanned,
-      llmQueue,
-    } = await phaseCodeScan(db, octokit, input, steps, tree);
-    steps = steps2;
+      const codeResult = await phaseArchiveCodeScan(
+        db,
+        input,
+        steps,
+        archive.totalFiles,
+        codeFiles
+      );
+      steps = codeResult.steps;
+      filesScanned = codeResult.filesScanned;
+      llmQueue = codeResult.llmQueue;
+    } else {
+      const tree = await getFileTree(
+        octokit,
+        input.owner,
+        input.repoName,
+        input.defaultBranch
+      );
+      const knownPaths = new Set(tree.map((e) => e.path));
+      const manifests = await getPackageManifests(
+        octokit,
+        input.owner,
+        input.repoName,
+        knownPaths
+      );
+      steps = await phaseDepAudit(db, input, [], manifests);
+      await checkCancelled(db, input.scanId);
+
+      const codeResult = await phaseTreeCodeScan(
+        db,
+        octokit,
+        input,
+        steps,
+        tree
+      );
+      steps = codeResult.steps;
+      filesScanned = codeResult.filesScanned;
+      llmQueue = codeResult.llmQueue;
+    }
+
     await checkCancelled(db, input.scanId);
 
     let llmEnriched = false;
@@ -531,8 +692,6 @@ export async function runScan(input: ScanInput): Promise<void> {
     if (err instanceof ScanCancelledError) {
       return;
     }
-    // Upstream messages (GitHub, LLM providers) can echo back a credential —
-    // redact before it reaches the DB, since GET /api/scans/:id serves it.
     const message = toRedactedMessage(err);
     await db
       .update(scan)
