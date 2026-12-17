@@ -82,6 +82,8 @@ function makeRawRepo(overrides: Record<string, unknown> = {}) {
     default_branch: "main",
     language: "TypeScript",
     html_url: "https://github.com/acme/trespass",
+    pushed_at: "2026-12-10T10:00:00Z",
+    updated_at: "2026-12-11T10:00:00Z",
     ...overrides,
   };
 }
@@ -161,6 +163,9 @@ describe("listUserRepos", () => {
     const result = await listUserRepos(asOctokit(fake));
 
     expect(fake.rest.repos.listForAuthenticatedUser).toHaveBeenCalledTimes(1);
+    expect(
+      fake.rest.repos.listForAuthenticatedUser.mock.calls[0][0]
+    ).toMatchObject({ sort: "pushed" });
     expect(result).toEqual([
       {
         githubId: 42,
@@ -171,6 +176,8 @@ describe("listUserRepos", () => {
         defaultBranch: "main",
         language: "TypeScript",
         htmlUrl: "https://github.com/acme/trespass",
+        pushedAt: "2026-12-10T10:00:00Z",
+        updatedAt: "2026-12-11T10:00:00Z",
       },
     ]);
   });
@@ -178,13 +185,22 @@ describe("listUserRepos", () => {
   it("defaults absent description and language to null", async () => {
     const fake = makeOctokit();
     fake.rest.repos.listForAuthenticatedUser.mockResolvedValueOnce({
-      data: [makeRawRepo({ description: null, language: null })],
+      data: [
+        makeRawRepo({
+          description: null,
+          language: null,
+          pushed_at: null,
+          updated_at: null,
+        }),
+      ],
     });
 
     const [repo] = await listUserRepos(asOctokit(fake));
 
     expect(repo.description).toBeNull();
     expect(repo.language).toBeNull();
+    expect(repo.pushedAt).toBeNull();
+    expect(repo.updatedAt).toBeNull();
   });
 
   it("paginates while a page returns exactly 100 items", async () => {

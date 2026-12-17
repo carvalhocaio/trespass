@@ -63,6 +63,8 @@ const makeRepoInfo = (githubId: number, name: string) => ({
   defaultBranch: "main",
   language: "TypeScript",
   htmlUrl: `https://github.com/owner/${name}`,
+  pushedAt: "2026-12-10T10:00:00Z",
+  updatedAt: "2026-12-11T10:00:00Z",
 });
 
 describe("functional: POST /api/repos/sync", () => {
@@ -121,7 +123,10 @@ describe("functional: POST /api/repos/sync", () => {
     dbHolder.db = createDbMock({
       selectResults: [[{ githubPatEnc: "enc(pat)" }]],
     });
-    const repos = [makeRepoInfo(1, "alpha"), makeRepoInfo(2, "beta")];
+    const repos = [
+      makeRepoInfo(1, "alpha"),
+      { ...makeRepoInfo(2, "beta"), pushedAt: null, updatedAt: null },
+    ];
     githubSpies.listUserRepos.mockResolvedValue(repos);
 
     const res = await app.request("/api/repos/sync", { method: "POST" });
@@ -143,6 +148,8 @@ describe("functional: POST /api/repos/sync", () => {
         defaultBranch: "main",
         language: "TypeScript",
         htmlUrl: "https://github.com/owner/alpha",
+        pushedAt: new Date("2026-12-10T10:00:00Z"),
+        githubUpdatedAt: new Date("2026-12-11T10:00:00Z"),
         id: expect.any(String),
       }),
       expect.objectContaining({
@@ -150,6 +157,8 @@ describe("functional: POST /api/repos/sync", () => {
         githubId: 2,
         name: "beta",
         fullName: "owner/beta",
+        pushedAt: null,
+        githubUpdatedAt: null,
         id: expect.any(String),
       }),
     ]);

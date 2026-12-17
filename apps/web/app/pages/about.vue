@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { KeyRound, Package, ShieldAlert, Sparkles } from "lucide-vue-next";
+import {
+  Bot,
+  KeyRound,
+  Package,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-vue-next";
 
 useHead({ title: "About — Trespass" });
 </script>
@@ -13,11 +20,11 @@ useHead({ title: "About — Trespass" });
       >
         About Trespass
       </h1>
-      <p class="text-sm text-muted-foreground mt-2 max-w-2xl leading-relaxed">
+      <p class="text-sm text-muted-foreground mt-2 leading-relaxed">
         Trespass downloads your repository archive in a single GitHub API call
-        and runs four analysis layers — secrets detection, lockfile CVE auditing
-        via OSV.dev, SAST &amp; prompt-injection rules, and optional LLM code
-        review.
+        and runs five analysis layers — secrets &amp; entropy detection, SAST
+        anti-patterns, AI/Agent &amp; MCP security, lockfile CVE auditing via
+        OSV.dev, and optional grounded LLM review.
       </p>
     </div>
 
@@ -35,19 +42,20 @@ useHead({ title: "About — Trespass" });
               Secrets Detection
             </h2>
             <Badge variant="outline" class="rounded-sm font-mono text-[11px]">
-              17 patterns
+              27 patterns + entropy
             </Badge>
           </div>
         </div>
         <p class="text-sm text-muted-foreground mb-4 leading-relaxed">
-          Matches hardcoded credentials, including secrets inside code comments,
-          while ignoring placeholders and dummy values. Inside test files (<code
-            class="text-foreground"
+          Matches hardcoded vendor credentials and contextual high-entropy
+          assignments (<code class="text-foreground">≥ 4.2 bits/char</code>),
+          including inside comments, while ignoring placeholders, UUIDs, and
+          dummy values. Inside test files (<code class="text-foreground"
             >*.test.ts</code
           >, <code class="text-foreground">tests/</code>,
           <code class="text-foreground">__tests__/</code>,
-          <code class="text-foreground">spec/</code>), generic patterns are
-          skipped while vendor-specific tokens are downgraded to
+          <code class="text-foreground">spec/</code>), generic and entropy
+          checks are skipped while vendor tokens downgrade to
           <code class="text-foreground">low</code>.
         </p>
         <ul
@@ -55,35 +63,27 @@ useHead({ title: "About — Trespass" });
         >
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            AWS Access Key
+            AWS Access Keys &amp; PEM private keys
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            OpenAI / Anthropic / Google API Keys
+            OpenAI (sk- / sk-proj-), Anthropic, Google, Groq &amp; Hugging Face
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            GitHub PAT, OAuth &amp; Actions tokens
+            GitHub classic &amp; fine-grained PATs, OAuth &amp; Actions tokens
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            Stripe secret &amp; publishable keys
+            Stripe, Supabase, Resend &amp; Vercel keys
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            Twilio &amp; Slack tokens
+            npm, PyPI, Slack, Discord &amp; Twilio tokens
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            Cloudinary URLs
-          </li>
-          <li class="flex items-center gap-1.5">
-            <span class="text-primary">·</span>
-            PEM private keys (RSA, EC, DSA, OpenSSH)
-          </li>
-          <li class="flex items-center gap-1.5">
-            <span class="text-primary">·</span>
-            Database connection strings
+            Database URLs, Cloudinary URLs &amp; Shannon entropy literals
           </li>
         </ul>
       </div>
@@ -97,17 +97,15 @@ useHead({ title: "About — Trespass" });
             <ShieldAlert class="h-4 w-4 text-[var(--sev-medium)]" />
           </div>
           <div class="flex items-center gap-2">
-            <h2 class="font-mono font-semibold text-foreground">
-              SAST &amp; LLM Vectors
-            </h2>
+            <h2 class="font-mono font-semibold text-foreground">SAST</h2>
             <Badge variant="outline" class="rounded-sm font-mono text-[11px]">
-              16 patterns
+              14 patterns
             </Badge>
           </div>
         </div>
         <p class="text-sm text-muted-foreground mb-4 leading-relaxed">
-          Static pattern analysis across TypeScript, JavaScript, Python, Go,
-          Ruby, PHP, and Java.
+          Deterministic static pattern analysis across TypeScript, JavaScript,
+          Python, Go, Ruby, PHP, and Java.
         </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
           <div>
@@ -135,7 +133,7 @@ useHead({ title: "About — Trespass" });
             <p
               class="text-foreground mb-1.5 uppercase tracking-wide text-[10px]"
             >
-              Crypto, Auth &amp; LLM01
+              Crypto &amp; Auth
             </p>
             <ul class="space-y-1 text-muted-foreground">
               <li>
@@ -148,7 +146,75 @@ useHead({ title: "About — Trespass" });
               </li>
               <li>
                 <span class="text-primary">·</span>
-                User input in system prompts / dynamic tools
+                Leftover debug statements &amp; security TODOs
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI, Agents & MCP Security -->
+      <div class="rounded-sm border border-border bg-card p-6">
+        <div class="flex items-center gap-3 mb-4">
+          <div
+            class="flex h-9 w-9 items-center justify-center rounded-sm border border-border bg-background"
+          >
+            <Bot class="h-4 w-4 text-primary" />
+          </div>
+          <div class="flex items-center gap-2">
+            <h2 class="font-mono font-semibold text-foreground">
+              AI, Agents &amp; MCP Security
+            </h2>
+            <Badge variant="outline" class="rounded-sm font-mono text-[11px]">
+              9 rules · zero API key
+            </Badge>
+          </div>
+        </div>
+        <p class="text-sm text-muted-foreground mb-4 leading-relaxed">
+          Dedicated static checks for AI applications, autonomous agents, and
+          Model Context Protocol configurations — runs deterministically without
+          requiring an external LLM key.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
+          <div>
+            <p
+              class="text-foreground mb-1.5 uppercase tracking-wide text-[10px]"
+            >
+              Agent &amp; Prompt Vectors
+            </p>
+            <ul class="space-y-1 text-muted-foreground">
+              <li>
+                <span class="text-primary">·</span>
+                User input in JS templates &amp; Python f-string prompts
+              </li>
+              <li>
+                <span class="text-primary">·</span>
+                Dynamic tool selection &amp; unsafe LLM output execution
+              </li>
+              <li>
+                <span class="text-primary">·</span>
+                trust_remote_code, dangerous deserialization &amp; bypass flags
+              </li>
+            </ul>
+          </div>
+          <div>
+            <p
+              class="text-foreground mb-1.5 uppercase tracking-wide text-[10px]"
+            >
+              MCP Config Auditing
+            </p>
+            <ul class="space-y-1 text-muted-foreground">
+              <li>
+                <span class="text-primary">·</span>
+                Hardcoded secrets in mcp.json / claude_desktop_config.json
+              </li>
+              <li>
+                <span class="text-primary">·</span>
+                Shell wrappers (sh -c) &amp; unpinned npx/uvx -y commands
+              </li>
+              <li>
+                <span class="text-primary">·</span>
+                Wildcard autoApprove / alwaysAllow tool permissions
               </li>
             </ul>
           </div>
@@ -248,9 +314,42 @@ useHead({ title: "About — Trespass" });
         </div>
         <p class="text-sm text-muted-foreground leading-relaxed">
           Opt-in per scan using your encrypted OpenAI, Anthropic, or Google
-          Gemini key. Reviews up to 30 flagged or auth-critical files (5
-          concurrent, 3-minute cap) with prompt-injection delimiting around
-          untrusted code.
+          Gemini key. Reviews up to 30 flagged or auth/AI-critical files (5
+          concurrent, 3-minute cap) with prompt-injection delimiting,
+          static-finding deduplication context, and line + snippet evidence
+          grounding to discard hallucinated findings.
+        </p>
+      </div>
+
+      <!-- Repo Config, Triage & Diffs -->
+      <div class="rounded-sm border border-border bg-card p-6">
+        <div class="flex items-center gap-3 mb-4">
+          <div
+            class="flex h-9 w-9 items-center justify-center rounded-sm border border-border bg-background"
+          >
+            <SlidersHorizontal class="h-4 w-4 text-muted-foreground" />
+          </div>
+          <h2 class="font-mono font-semibold text-foreground">
+            Repo Config, Triage &amp; Diffs
+          </h2>
+        </div>
+        <p class="text-sm text-muted-foreground mb-4 leading-relaxed">
+          Customize signal-to-noise per repository with
+          <code class="text-foreground">.trespass.yml</code>
+          (<code class="text-foreground">ignore_paths</code>,
+          <code class="text-foreground">ignore_rules</code>,
+          <code class="text-foreground">min_severity</code>) and inline
+          <code class="text-foreground">trespass-ignore</code>
+          comments. Findings receive line-independent SHA-256 fingerprints for
+          persistent triage (<code class="text-foreground"
+            >false_positive</code
+          >,
+          <code class="text-foreground">acknowledged</code>,
+          <code class="text-foreground">accepted_risk</code>) and scan-to-scan
+          <code class="text-foreground">+new</code>
+          /
+          <code class="text-foreground">✓fixed</code>
+          diffing.
         </p>
       </div>
     </div>

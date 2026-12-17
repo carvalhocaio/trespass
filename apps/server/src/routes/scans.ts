@@ -1,8 +1,14 @@
 import { createCrypto } from "@trespass/crypto";
 import { createDb } from "@trespass/db";
-import { finding, repository, scan, userSecret } from "@trespass/db/schema/app";
+import {
+  finding,
+  findingTriage,
+  repository,
+  scan,
+  userSecret,
+} from "@trespass/db/schema/app";
 import { env } from "@trespass/env/server";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, lt, ne, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { nanoid } from "nanoid";
@@ -23,6 +29,17 @@ const createScanSchema = z.object({
   repoId: z.string().min(1),
   includeLlm: z.boolean().default(true),
 });
+
+function resolveDiffStatus(
+  fingerprint: string | null | undefined,
+  hasDiff: boolean,
+  prevFingerprints: Set<string>
+): "existing" | "new" | null {
+  if (!(hasDiff && fingerprint)) {
+    return null;
+  }
+  return prevFingerprints.has(fingerprint) ? "existing" : "new";
+}
 
 export const scansRoute = new Hono<AppEnv>()
   // GET /api/scans — list all scans for user (most recent first)
@@ -63,11 +80,14 @@ export const scansRoute = new Hono<AppEnv>()
         id: scan.id,
         repoId: scan.repoId,
         status: scan.status,
+        branch: scan.branch,
+        commitSha: scan.commitSha,
         progress: scan.progress,
         summary: scan.summary,
         error: scan.error,
         startedAt: scan.startedAt,
         finishedAt: scan.finishedAt,
+        createdAt: scan.createdAt,
         repo: {
           fullName: repository.fullName,
           htmlUrl: repository.htmlUrl,
@@ -110,7 +130,122 @@ export const scansRoute = new Hono<AppEnv>()
       .where(eq(finding.scanId, scanId))
       .orderBy(finding.severity, finding.file);
 
-    return c.json({ scan: row, findings });
+    const triages = row.repoId
+      ? await db
+          .select({
+            fingerprint: findingTriage.fingerprint,
+            status: findingTriage.status,
+            note: findingTriage.note,
+            updatedAt: findingTriage.updatedAt,
+          })
+          .from(findingTriage)
+          .where(
+            and(
+              eq(findingTriage.userId, user.id),
+              eq(findingTriage.repoId, row.repoId)
+            )
+          )
+      : [];
+
+    const triageByFp = new Map(
+      triages.map((t) => [
+        t.fingerprint,
+        { status: t.status, note: t.note, updatedAt: t.updatedAt },
+      ])
+    );
+
+    const prevFilters = [
+      eq(scan.repoId, row.repoId),
+      eq(scan.userId, user.id),
+      eq(scan.status, "done"),
+      ne(scan.id, scanId),
+    ];
+    if (row.createdAt) {
+      prevFilters.push(lt(scan.createdAt, row.createdAt));
+    }
+
+    const [prevScan] =
+      row.status === "done" && row.repoId
+        ? await db
+            .select({ id: scan.id })
+            .from(scan)
+            .where(and(...prevFilters))
+            .orderBy(desc(scan.createdAt))
+            .limit(1)
+        : [];
+
+    const prevFingerprints = new Set<string>();
+    let diff: {
+      fixedCount: number;
+      fixedFindings: {
+        category: string;
+        file: string | null;
+        fingerprint: string | null;
+        id: string;
+        line: number | null;
+        severity: string;
+        title: string;
+      }[];
+      newCount: number;
+      previousScanId: string;
+    } | null = null;
+
+    if (prevScan) {
+      const prevFindings = await db
+        .select({
+          id: finding.id,
+          category: finding.category,
+          severity: finding.severity,
+          title: finding.title,
+          file: finding.file,
+          line: finding.line,
+          fingerprint: finding.fingerprint,
+        })
+        .from(finding)
+        .where(eq(finding.scanId, prevScan.id));
+
+      for (const pf of prevFindings) {
+        if (pf.fingerprint) {
+          prevFingerprints.add(pf.fingerprint);
+        }
+      }
+
+      const currFingerprints = new Set<string>();
+      for (const cf of findings) {
+        if (cf.fingerprint) {
+          currFingerprints.add(cf.fingerprint);
+        }
+      }
+
+      const fixedFindings = prevFindings.filter(
+        (pf) => pf.fingerprint !== null && !currFingerprints.has(pf.fingerprint)
+      );
+      const newCount = findings.filter(
+        (cf) =>
+          cf.fingerprint !== null &&
+          cf.fingerprint !== undefined &&
+          !prevFingerprints.has(cf.fingerprint)
+      ).length;
+
+      diff = {
+        previousScanId: prevScan.id,
+        newCount,
+        fixedCount: fixedFindings.length,
+        fixedFindings,
+      };
+    }
+
+    const enrichedFindings = findings.map((f) => ({
+      ...f,
+      triage: f.fingerprint ? (triageByFp.get(f.fingerprint) ?? null) : null,
+      diffStatus: resolveDiffStatus(
+        f.fingerprint,
+        diff !== null,
+        prevFingerprints
+      ),
+    }));
+
+    return c.json({ scan: row, findings: enrichedFindings, diff });
   })
   // DELETE /api/scans/:id — cancel a queued or running scan
   .delete("/:id", async (c) => {
@@ -240,6 +375,7 @@ export const scansRoute = new Hono<AppEnv>()
             id: scanId,
             userId: user.id,
             repoId: repo.id,
+            branch: repo.defaultBranch,
             status: "queued",
             includeLlm: llmConfig !== null,
           })

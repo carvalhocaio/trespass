@@ -1,7 +1,26 @@
-import { scanFileForSecrets } from "@server/services/scanner/secrets-detector";
+import {
+  scanFileForSecrets,
+  shannonEntropy,
+} from "@server/services/scanner/secrets-detector";
 import { describe, expect, it } from "vitest";
 
 describe("scanFileForSecrets", () => {
+  it("returns null for low-entropy secret assignment and deduplicates same-line matches", () => {
+    const lowEntropyContent = 'const API_KEY = "a1b1c1d1e1f1a1b1";';
+    const lowEntropyResults = scanFileForSecrets(
+      lowEntropyContent,
+      "config.ts"
+    );
+    expect(
+      lowEntropyResults.some((r) => r.ruleId === "high-entropy-secret")
+    ).toBe(false);
+
+    const dupContent = `const k1 = "${"AKIA"}ZQ3WVBFGHI3JKLMN"; const k2 = "${"AKIA"}ZQ3WVBFGHI3JKLMN";`;
+    const dupResults = scanFileForSecrets(dupContent, "config.ts");
+    const awsResults = dupResults.filter((r) => r.title.includes("AWS"));
+    expect(awsResults).toHaveLength(1);
+  });
+
   it("detects AWS access key", () => {
     // Valid 20-char AWS key that doesn't trigger false-positive filter
     const content = `const key = "${"AKIA"}ZQ3WVBFGHI3JKLMN"`;
@@ -157,6 +176,77 @@ describe("scanFileForSecrets", () => {
       content,
       "packages/auth/src/index.test.ts"
     );
+    expect(results).toHaveLength(0);
+  });
+
+  it("detects modern AI, registry, cloud, and messaging vendor tokens", () => {
+    const lines = [
+      `const gh = "${"github_pat_"}11ABCDEFG0123456789_abcdefg1234567890XYZ"`,
+      `const oai = "${"sk-proj-"}A1B2C3D4E5F6G7H8I9J0K1L2M3N4"`,
+      `const supa = "${"sbp_"}${"a1b2c3d4e5".repeat(4)}"`,
+      `const hf = "${"hf_"}A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6"`,
+      `const groq = "${"gsk_"}A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6"`,
+      `const npm = "${"npm_"}${"A1B2C3D4E5F6".repeat(3)}"`,
+      `const pypi = "${"pypi-"}AgEIcHlwaS5vcmc_${"A1B2C3D4E5".repeat(3)}"`,
+      `const resend = "${"re_"}A1B2C3D4E5F6G7H8I9J0K1L2M3N4"`,
+      `const vercel = "${"vcp_"}A1B2C3D4E5F6G7H8I9J0K1L2M3N4"`,
+      `const discord = "${"M"}Tk4NjQ1MjM4OTAxMjM0NTY3OA.${"AbCdEf"}.${"A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P"}"`,
+    ].join("\n");
+
+    const results = scanFileForSecrets(lines, "src/env.ts");
+    const ids = results.map((r) => r.ruleId);
+
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "github-fine-grained-pat",
+        "openai-project-key",
+        "supabase-secret-key",
+        "huggingface-token",
+        "groq-api-key",
+        "npm-token",
+        "pypi-token",
+        "resend-api-key",
+        "vercel-token",
+        "discord-bot-token",
+      ])
+    );
+  });
+});
+
+describe("shannonEntropy and contextual entropy detection", () => {
+  it("computes 0 for empty string, low for repetition, and >= 4.2 for high-entropy secrets", () => {
+    expect(shannonEntropy("")).toBe(0);
+    expect(shannonEntropy("aaaaaaaaaaaa")).toBe(0);
+    expect(
+      shannonEntropy("q8Z9mK2xLp7vR4nW6yB3cH5tJ0fD")
+    ).toBeGreaterThanOrEqual(4.2);
+  });
+
+  it("flags high-entropy literals assigned to sensitive variable names", () => {
+    const content = 'const auth_token = "q8Z9mK2xLp7vR4nW6yB3cH5tJ0fD"';
+    const results = scanFileForSecrets(content, "src/client.ts");
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      ruleId: "high-entropy-secret",
+      severity: "medium",
+    });
+  });
+
+  it("ignores low-entropy literals, UUIDs, pure letters, and placeholders", () => {
+    const content = [
+      'const auth_token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"',
+      'const auth_key = "123e4567-e89b-12d3-a456-426614174000"',
+      'const signing_key = "abcdefghijklmnopqrstuvwxyzAB"',
+      'const bearer_value = "placeholder_q8Z9mK2xLp7vR4nW6yB3"',
+      'const private_path = "/var/lib/certs/private99_key_value"',
+    ].join("\n");
+    const results = scanFileForSecrets(content, "src/client.ts");
+    expect(results).toHaveLength(0);
+  });
+
+  it("skips contextual entropy detection inside test files", () => {
+    const content = 'const auth_token = "q8Z9mK2xLp7vR4nW6yB3cH5tJ0fD"';
+    const results = scanFileForSecrets(content, "src/client.test.ts");
     expect(results).toHaveLength(0);
   });
 });

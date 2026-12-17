@@ -89,7 +89,7 @@ describe("functional: /api/scans", () => {
     expect(res.status).toBe(404);
   });
 
-  it("GET /:id returns the scan with its findings", async () => {
+  it("GET /:id returns the scan with its findings, triage, and null diff on first scan", async () => {
     const scanRow = { id: "scan-1", status: "done", startedAt: null };
     const findingRow = { id: "f-1", scanId: "scan-1", severity: "high" };
     dbHolder.db = createDbMock({
@@ -101,7 +101,105 @@ describe("functional: /api/scans", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       scan: scanRow,
-      findings: [findingRow],
+      findings: [{ ...findingRow, triage: null, diffStatus: null }],
+      diff: null,
+    });
+  });
+
+  it("GET /:id computes scan diff and merges persistent triage by fingerprint", async () => {
+    const scanRow = {
+      id: "scan-2",
+      repoId: "repo-1",
+      status: "done",
+      startedAt: null,
+      createdAt: new Date("2026-01-02T00:00:00Z"),
+    };
+    const currFindings = [
+      {
+        id: "f-existing",
+        scanId: "scan-2",
+        severity: "high",
+        fingerprint: "fp-existing",
+        title: "Existing issue",
+      },
+      {
+        id: "f-new",
+        scanId: "scan-2",
+        severity: "critical",
+        fingerprint: "fp-new",
+        title: "New issue",
+      },
+    ];
+    const triages = [
+      {
+        fingerprint: "fp-existing",
+        status: "acknowledged",
+        note: "Tracking next sprint",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ];
+    const prevFindings = [
+      {
+        id: "pf-1",
+        category: "sast",
+        severity: "high",
+        title: "Existing issue",
+        file: "src/a.ts",
+        line: 10,
+        fingerprint: "fp-existing",
+      },
+      {
+        id: "pf-fixed",
+        category: "secret",
+        severity: "critical",
+        title: "Removed secret",
+        file: "src/old.ts",
+        line: 4,
+        fingerprint: "fp-fixed",
+      },
+    ];
+
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [scanRow],
+        currFindings,
+        triages,
+        [{ id: "scan-1" }],
+        prevFindings,
+      ],
+    });
+
+    const res = await app.request("/api/scans/scan-2");
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      diff: {
+        fixedCount: number;
+        fixedFindings: { id: string }[];
+        newCount: number;
+        previousScanId: string;
+      };
+      findings: {
+        diffStatus: string | null;
+        id: string;
+        triage: { status: string } | null;
+      }[];
+    };
+    expect(body.diff).toEqual({
+      previousScanId: "scan-1",
+      newCount: 1,
+      fixedCount: 1,
+      fixedFindings: [prevFindings[1]],
+    });
+    expect(body.findings[0]).toMatchObject({
+      id: "f-existing",
+      diffStatus: "existing",
+      triage: { status: "acknowledged", note: "Tracking next sprint" },
+    });
+    expect(body.findings[1]).toMatchObject({
+      id: "f-new",
+      diffStatus: "new",
+      triage: null,
     });
   });
 

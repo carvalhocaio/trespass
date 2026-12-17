@@ -1,4 +1,5 @@
 import {
+  isGroundedFinding,
   type LlmConfig,
   reviewFileWithLlm,
   testLlmConfig,
@@ -22,6 +23,15 @@ const RAW_FINDING = {
   snippet: "const key = 'abc123'",
   remediation: "Load the secret from an environment variable.",
 };
+
+const SAMPLE_SOURCE = [
+  "// sample module",
+  "const a = 1;",
+  "const b = 2;",
+  "const c = 3;",
+  "const key = 'abc123'",
+  "export { a, b, c, key };",
+].join("\n");
 
 function findingsJson(): string {
   return JSON.stringify({ findings: [RAW_FINDING] });
@@ -83,7 +93,7 @@ describe("reviewFileWithLlm — provider success paths", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -112,7 +122,7 @@ describe("reviewFileWithLlm — provider success paths", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       ANTHROPIC_CONFIG
     );
 
@@ -139,7 +149,7 @@ describe("reviewFileWithLlm — provider success paths", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       ANTHROPIC_CONFIG
     );
 
@@ -154,7 +164,7 @@ describe("reviewFileWithLlm — provider success paths", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -167,7 +177,7 @@ describe("reviewFileWithLlm — provider success paths", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       GOOGLE_CONFIG
     );
 
@@ -228,7 +238,7 @@ describe("reviewFileWithLlm — provider selection errors", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       GOOGLE_CONFIG
     );
 
@@ -255,7 +265,7 @@ describe("reviewFileWithLlm — provider HTTP errors", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       ANTHROPIC_CONFIG
     );
 
@@ -271,7 +281,7 @@ describe("reviewFileWithLlm — provider HTTP errors", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       GOOGLE_CONFIG
     );
 
@@ -287,7 +297,7 @@ describe("reviewFileWithLlm — extractJson behaviour", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -300,7 +310,7 @@ describe("reviewFileWithLlm — extractJson behaviour", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -314,7 +324,7 @@ describe("reviewFileWithLlm — extractJson behaviour", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -416,7 +426,7 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -429,7 +439,7 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       ANTHROPIC_CONFIG
     );
 
@@ -442,7 +452,7 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       GOOGLE_CONFIG
     );
 
@@ -458,7 +468,7 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -473,7 +483,7 @@ describe("reviewFileWithLlm — defensive fallbacks", () => {
 
     const result = await reviewFileWithLlm(
       "src/app.ts",
-      "const x = 1;",
+      SAMPLE_SOURCE,
       OPENAI_CONFIG
     );
 
@@ -515,5 +525,101 @@ describe("testLlmConfig", () => {
     await expect(testLlmConfig(OPENAI_CONFIG)).rejects.toThrow(
       "openai API error (HTTP 401)"
     );
+  });
+});
+
+describe("reviewFileWithLlm — evidence grounding & static context", () => {
+  it("discards findings with out-of-bounds lines or hallucinated snippets", async () => {
+    const outOfRange = { ...RAW_FINDING, line: 99 };
+    const zeroLine = { ...RAW_FINDING, line: 0 };
+    const nonIntLine = { ...RAW_FINDING, line: 2.5 };
+    const hallucinatedSnippet = {
+      ...RAW_FINDING,
+      line: 2,
+      snippet: "execSync(completelyInventedCode)",
+    };
+    const grounded = {
+      ...RAW_FINDING,
+      title: "Grounded issue",
+      line: 5,
+      snippet: "  const   key = 'abc123'  ",
+    };
+    stubFetch(
+      openaiPayload(
+        JSON.stringify({
+          findings: [
+            outOfRange,
+            zeroLine,
+            nonIntLine,
+            hallucinatedSnippet,
+            grounded,
+          ],
+        })
+      )
+    );
+
+    const result = await reviewFileWithLlm(
+      "src/app.ts",
+      SAMPLE_SOURCE,
+      OPENAI_CONFIG
+    );
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.title).toBe("Grounded issue");
+  });
+
+  it("checks long snippets by 60-char normalized prefix and allows null/empty snippets", () => {
+    const longLine =
+      "const veryLongAssignmentIdentifier = verifySignatureWithSecretAndReturnPayload(token, secretKey);";
+    expect(
+      isGroundedFinding(
+        {
+          line: 1,
+          snippet: `${longLine.slice(0, 62)}extra_suffix_if_truncated`,
+        },
+        1,
+        longLine
+      )
+    ).toBe(true);
+    expect(isGroundedFinding({ line: null, snippet: "   " }, 1, longLine)).toBe(
+      true
+    );
+    expect(isGroundedFinding({ line: 1, snippet: null }, 1, longLine)).toBe(
+      true
+    );
+  });
+
+  it("includes escaped <static_findings> context when provided and omits it when empty", async () => {
+    const fetchMock = stubFetch(
+      openaiPayload(JSON.stringify({ findings: [] }))
+    );
+
+    await reviewFileWithLlm("src/app.ts", SAMPLE_SOURCE, OPENAI_CONFIG, []);
+    expect(openaiUserMessage(fetchMock)).not.toContain("<static_findings>");
+
+    fetchMock.mockClear();
+    await reviewFileWithLlm("src/app.ts", SAMPLE_SOURCE, OPENAI_CONFIG, [
+      {
+        category: "sast",
+        line: 5,
+        ruleId: "eval-usage",
+        severity: "critical",
+        title: "Dangerous <eval> usage",
+      },
+      {
+        category: "dependency",
+        line: null,
+        ruleId: null,
+        severity: "high",
+        title: "Outdated pkg",
+      },
+    ]);
+
+    const msg = openaiUserMessage(fetchMock);
+    expect(msg).toContain("<static_findings>");
+    expect(msg).toContain(
+      "- [critical/sast] line 5 (eval-usage): Dangerous &lt;eval&gt; usage"
+    );
+    expect(msg).toContain("- [high/dependency]: Outdated pkg");
   });
 });

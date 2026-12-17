@@ -3,6 +3,13 @@ import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
 import { describe, expect, it } from "vitest";
 
 describe("scanFileForPatterns", () => {
+  it("deduplicates pattern matches on the same line", () => {
+    const content = `const r1 = ${"eval"}(a); const r2 = ${"eval"}(b);`;
+    const results = scanFileForPatterns(content, "script.ts");
+    const evalResults = results.filter((r) => r.ruleId === "eval-usage");
+    expect(evalResults).toHaveLength(1);
+  });
+
   it("detects eval in TypeScript files", () => {
     const content = `const result = ${"eval"}(userInput)`;
     const results = scanFileForPatterns(content, "script.ts");

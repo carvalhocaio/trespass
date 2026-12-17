@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
   ChevronRight,
   Clock,
   Code2,
   Copy,
   ExternalLink,
+  GitBranch,
+  GitCommitHorizontal,
   Github,
   KeyRound,
   Loader2,
   Package,
   Play,
+  RotateCcw,
   Search,
   Sparkles,
   Square,
@@ -19,6 +23,7 @@ import {
 } from "lucide-vue-next";
 import { toast } from "vue-sonner";
 
+import { readApiErrorMessage } from "@/lib/api-error";
 import { buildFixPrompt } from "@/lib/fix-prompt";
 import type { IssueFinding } from "@/lib/github-issue";
 import { buildIssueUrl, findingContainsSecret } from "@/lib/github-issue";
@@ -34,12 +39,45 @@ const ELAPSED_TICK_MS = 1000;
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
 type Category = IssueFinding["category"];
+type TriageStatus =
+  | "open"
+  | "false_positive"
+  | "acknowledged"
+  | "accepted_risk";
+type TriageFilter = "active" | "triaged" | "all";
+
+interface FindingTriage {
+  note: string | null;
+  status: TriageStatus;
+  updatedAt?: string;
+}
 
 interface Finding extends IssueFinding {
+  diffStatus?: "existing" | "new" | null;
+  fingerprint?: string | null;
   id: string;
   llmEnriched: boolean;
   remediation: string;
+  ruleId?: string | null;
   severity: Severity;
+  triage?: FindingTriage | null;
+}
+
+interface FixedFinding {
+  category: string;
+  file: string | null;
+  fingerprint: string | null;
+  id: string;
+  line: number | null;
+  severity: string;
+  title: string;
+}
+
+interface ScanDiff {
+  fixedCount: number;
+  fixedFindings: FixedFinding[];
+  newCount: number;
+  previousScanId: string;
 }
 
 interface ScanSummary {
@@ -61,6 +99,8 @@ interface ProgressStep {
 }
 
 interface Scan {
+  branch?: string | null;
+  commitSha?: string | null;
   error: string | null;
   finishedAt: string | null;
   id: string;
@@ -82,13 +122,19 @@ const { startScan } = useStartScan();
 
 const scan = ref<Scan | null>(null);
 const findings = ref<Finding[]>([]);
+const diff = ref<ScanDiff | null>(null);
+const showFixed = ref(false);
 const loading = ref(true);
 const expandedId = ref<string | null>(null);
 const now = ref(Date.now());
 
 const severityFilter = ref<Severity | "all">("all");
 const categoryFilter = ref<Category | "all">("all");
+const triageFilter = ref<TriageFilter>("active");
 const queryFilter = ref("");
+
+const triageSavingId = ref<string | null>(null);
+const triageNotes = ref<Record<string, string>>({});
 
 let tickInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -112,13 +158,21 @@ function isFinished(status: Scan["status"]): boolean {
   return status === "done" || status === "error" || status === "cancelled";
 }
 
-/** Loads the scan and its findings. Resolves `true` once the scan is over. */
+/** Loads the scan, findings, and optional diff. Resolves `true` once finished. */
 async function loadScan(): Promise<boolean> {
-  const res = await apiFetch<{ scan: Scan; findings: Finding[] }>(
-    `/api/scans/${route.params.id}`
-  );
+  const res = await apiFetch<{
+    diff?: ScanDiff | null;
+    findings: Finding[];
+    scan: Scan;
+  }>(`/api/scans/${route.params.id}`);
   scan.value = res.scan;
   findings.value = res.findings;
+  diff.value = res.diff ?? null;
+  for (const f of res.findings) {
+    if (f.triage?.note && triageNotes.value[f.id] === undefined) {
+      triageNotes.value[f.id] = f.triage.note;
+    }
+  }
   return isFinished(res.scan.status);
 }
 
@@ -246,13 +300,24 @@ async function copyFixPrompt(finding: Finding): Promise<void> {
   }
 }
 
+function githubCommitUrl(sha: string | null | undefined): string | null {
+  if (!(scan.value?.repo.htmlUrl && sha)) {
+    return null;
+  }
+  return `${scan.value.repo.htmlUrl}/commit/${encodeURIComponent(sha)}`;
+}
+
 function githubFileUrl(finding: Finding): string | null {
   if (!(scan.value?.repo.htmlUrl && finding.file)) {
     return null;
   }
-  const branch = scan.value.repo.defaultBranch || "main";
+  const ref =
+    scan.value.commitSha ||
+    scan.value.branch ||
+    scan.value.repo.defaultBranch ||
+    "main";
   const lineHash = finding.line ? `#L${finding.line}` : "";
-  return `${scan.value.repo.htmlUrl}/blob/${encodeURIComponent(branch)}/${finding.file}${lineHash}`;
+  return `${scan.value.repo.htmlUrl}/blob/${encodeURIComponent(ref)}/${finding.file}${lineHash}`;
 }
 
 const severityOrder: Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -261,19 +326,116 @@ const categoryTabs: { id: Category | "all"; label: string }[] = [
   { id: "secret", label: "secrets" },
   { id: "dependency", label: "deps" },
   { id: "sast", label: "sast" },
-  { id: "llm", label: "llm" },
+  { id: "ai", label: "ai / mcp" },
+  { id: "llm", label: "llm review" },
 ];
+
+function isSuppressedFinding(f: Finding): boolean {
+  const st = f.triage?.status;
+  return st === "false_positive" || st === "accepted_risk";
+}
+
+function isTriagedFinding(f: Finding): boolean {
+  return Boolean(f.triage && f.triage.status !== "open");
+}
+
+function triageLabel(status: TriageStatus): string {
+  switch (status) {
+    case "false_positive":
+      return "false positive";
+    case "accepted_risk":
+      return "accepted risk";
+    case "acknowledged":
+      return "acknowledged";
+    default:
+      return "open";
+  }
+}
+
+const triageCounts = computed(() => {
+  let active = 0;
+  let triaged = 0;
+  for (const f of findings.value) {
+    if (!isSuppressedFinding(f)) {
+      active++;
+    }
+    if (isTriagedFinding(f)) {
+      triaged++;
+    }
+  }
+  return { active, triaged, all: findings.value.length };
+});
+
+const triageTabs = computed<{ id: TriageFilter; label: string }[]>(() => [
+  { id: "active", label: `active (${triageCounts.value.active})` },
+  { id: "triaged", label: `triaged (${triageCounts.value.triaged})` },
+  { id: "all", label: `all (${triageCounts.value.all})` },
+]);
+
+const activeSeverityCounts = computed<Record<Severity, number>>(() => {
+  const counts: Record<Severity, number> = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+    info: 0,
+  };
+  for (const f of findings.value) {
+    if (!isSuppressedFinding(f)) {
+      counts[f.severity]++;
+    }
+  }
+  return counts;
+});
+
+async function saveTriage(f: Finding, status: TriageStatus): Promise<void> {
+  if (!(scan.value && f.fingerprint)) {
+    return;
+  }
+  triageSavingId.value = f.id;
+  const noteText = triageNotes.value[f.id]?.trim() || null;
+  try {
+    const res = await apiFetch<{
+      ok: boolean;
+      triage: FindingTriage | null;
+    }>(`/api/repos/${scan.value.repoId}/triage`, {
+      method: "PUT",
+      body: {
+        fingerprint: f.fingerprint,
+        status,
+        note: status === "open" ? null : noteText,
+      },
+    });
+    for (const item of findings.value) {
+      if (item.fingerprint === f.fingerprint) {
+        item.triage = res.triage;
+      }
+    }
+    if (status === "open") {
+      triageNotes.value[f.id] = "";
+      toast.success("Finding reopened");
+    } else {
+      toast.success(`Marked as ${triageLabel(status)}`);
+    }
+  } catch (err) {
+    toast.error(readApiErrorMessage(err, "Failed to save triage"));
+  } finally {
+    triageSavingId.value = null;
+  }
+}
 
 const hasActiveFilters = computed(
   () =>
     severityFilter.value !== "all" ||
     categoryFilter.value !== "all" ||
+    triageFilter.value !== "active" ||
     queryFilter.value.trim().length > 0
 );
 
 function clearFilters() {
   severityFilter.value = "all";
   categoryFilter.value = "all";
+  triageFilter.value = "active";
   queryFilter.value = "";
 }
 
@@ -284,6 +446,12 @@ function toggleSeverityFilter(s: Severity) {
 const filteredFindings = computed(() => {
   const q = queryFilter.value.trim().toLowerCase();
   return findings.value.filter((f) => {
+    if (triageFilter.value === "active" && isSuppressedFinding(f)) {
+      return false;
+    }
+    if (triageFilter.value === "triaged" && !isTriagedFinding(f)) {
+      return false;
+    }
     if (severityFilter.value !== "all" && f.severity !== severityFilter.value) {
       return false;
     }
@@ -318,6 +486,7 @@ const categoryIcon: Record<Category, unknown> = {
   secret: KeyRound,
   dependency: Package,
   sast: Code2,
+  ai: Bot,
   llm: Sparkles,
 };
 
@@ -401,7 +570,7 @@ function elapsed(
               {{ scan.repo.fullName }}
             </h1>
             <div
-              class="flex items-center gap-3 mt-1.5 text-xs font-mono text-muted-foreground tabular"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-xs font-mono text-muted-foreground tabular"
             >
               <span class="flex items-center gap-1">
                 <Clock class="h-3.5 w-3.5" />
@@ -411,6 +580,23 @@ function elapsed(
                 {{ scan.summary.filesScanned }}
                 files scanned
               </span>
+              <span
+                v-if="scan.branch || scan.repo.defaultBranch"
+                class="flex items-center gap-1"
+              >
+                <GitBranch class="h-3.5 w-3.5" />
+                {{ scan.branch || scan.repo.defaultBranch }}
+              </span>
+              <a
+                v-if="scan.commitSha && githubCommitUrl(scan.commitSha)"
+                :href="githubCommitUrl(scan.commitSha) ?? '#'"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="flex items-center gap-1 text-primary hover:underline"
+              >
+                <GitCommitHorizontal class="h-3.5 w-3.5" />
+                {{ scan.commitSha.slice(0, 7) }}
+              </a>
             </div>
           </div>
 
@@ -583,7 +769,7 @@ function elapsed(
               class="text-2xl font-bold font-mono tabular"
               :style="{ color: severityTone[s] }"
             >
-              {{ scan.summary[s] ?? 0 }}
+              {{ activeSeverityCounts[s] }}
             </div>
             <div
               class="text-[10px] uppercase font-mono text-muted-foreground mt-0.5"
@@ -601,6 +787,80 @@ function elapsed(
           <p class="text-sm font-medium text-foreground">
             No issues found — clean repository!
           </p>
+        </div>
+
+        <!-- Scan-to-scan Diff Strip -->
+        <div
+          v-if="diff && scan.status === 'done'"
+          class="rounded-sm border border-border bg-card overflow-hidden font-mono text-xs"
+        >
+          <div
+            class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div class="flex flex-wrap items-center gap-3 tabular">
+              <span
+                class="text-[11px] uppercase tracking-wider text-muted-foreground"
+              >
+                diff vs previous
+              </span>
+              <span
+                class="px-2 py-0.5 rounded-sm border"
+                :class="
+                  diff.newCount > 0
+                    ? 'border-[var(--sev-medium)]/35 bg-[var(--sev-medium)]/10 text-[var(--sev-medium)]'
+                    : 'border-border bg-background text-muted-foreground'
+                "
+              >
+                +{{ diff.newCount }}
+                new
+              </span>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-sm border transition-colors"
+                :class="
+                  diff.fixedCount > 0
+                    ? 'border-[var(--sev-clean)]/35 bg-[var(--sev-clean)]/10 text-[var(--sev-clean)] hover:bg-[var(--sev-clean)]/15'
+                    : 'border-border bg-background text-muted-foreground cursor-default'
+                "
+                :disabled="diff.fixedCount === 0"
+                @click="showFixed = !showFixed"
+              >
+                ✓ {{ diff.fixedCount }} fixed
+              </button>
+            </div>
+            <NuxtLink
+              :to="`/scans/${diff.previousScanId}`"
+              class="text-[11px] text-primary hover:underline"
+            >
+              previous scan →
+            </NuxtLink>
+          </div>
+
+          <div
+            v-if="showFixed && diff.fixedFindings.length > 0"
+            class="border-t border-border bg-background/50 px-4 py-3 space-y-1.5"
+          >
+            <p
+              class="text-[10px] uppercase tracking-wider text-muted-foreground mb-1"
+            >
+              Fixed since previous scan
+            </p>
+            <div
+              v-for="fx in diff.fixedFindings"
+              :key="fx.id"
+              class="flex items-center justify-between gap-3 text-xs py-1"
+            >
+              <span class="text-[var(--sev-clean)] truncate">
+                ✓ {{ fx.title }}
+              </span>
+              <span
+                v-if="fx.file"
+                class="text-muted-foreground shrink-0 truncate max-w-64"
+              >
+                {{ fx.file }}<span v-if="fx.line">:{{ fx.line }}</span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -644,13 +904,27 @@ function elapsed(
         </div>
 
         <div
-          class="flex items-center justify-between font-mono text-[11px] text-muted-foreground"
+          class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground"
         >
-          <span class="tabular">
-            Showing {{ filteredFindings.length }} of
-            {{ findings.length }}
-            finding{{ findings.length === 1 ? "" : "s" }}
-          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="tab in triageTabs"
+              :key="tab.id"
+              type="button"
+              class="px-2 py-0.5 rounded-sm border transition-colors"
+              :class="
+                triageFilter === tab.id
+                  ? 'border-primary/45 bg-primary/10 text-primary'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+              "
+              @click="triageFilter = tab.id"
+            >
+              {{ tab.label }}
+            </button>
+            <span class="tabular ml-1">
+              · {{ filteredFindings.length }} shown
+            </span>
+          </div>
           <button
             v-if="hasActiveFilters"
             type="button"
@@ -686,7 +960,8 @@ function elapsed(
               <div
                 v-for="f in findingsBySeverity[sev]"
                 :key="f.id"
-                class="rounded-sm border border-border bg-card overflow-hidden"
+                class="rounded-sm border border-border bg-card overflow-hidden transition-opacity"
+                :class="{ 'opacity-70': isSuppressedFinding(f) }"
               >
                 <button
                   type="button"
@@ -708,10 +983,24 @@ function elapsed(
                   </div>
 
                   <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <span class="font-medium text-sm text-foreground">
                         {{ f.title }}
                       </span>
+                      <Badge
+                        v-if="f.diffStatus === 'new'"
+                        variant="outline"
+                        class="rounded-sm text-[10px] px-1.5 py-0 border-[var(--sev-medium)]/40 text-[var(--sev-medium)] shrink-0 font-mono"
+                      >
+                        NEW
+                      </Badge>
+                      <Badge
+                        v-if="f.triage && f.triage.status !== 'open'"
+                        variant="outline"
+                        class="rounded-sm text-[10px] px-1.5 py-0 border-border text-muted-foreground shrink-0 font-mono"
+                      >
+                        {{ triageLabel(f.triage.status) }}
+                      </Badge>
                       <Badge
                         v-if="f.llmEnriched"
                         variant="outline"
@@ -817,6 +1106,68 @@ function elapsed(
                       <Github class="h-3.5 w-3.5" />
                       Open GitHub Issue
                     </Button>
+                  </div>
+
+                  <!-- Persistent Triage Bar -->
+                  <div
+                    v-if="f.fingerprint"
+                    class="rounded-sm border border-border bg-background/60 p-3 space-y-2.5"
+                    @click.stop
+                  >
+                    <div
+                      class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"
+                    >
+                      <span
+                        class="text-muted-foreground uppercase tracking-wider"
+                      >
+                        triage decision
+                      </span>
+                      <span v-if="f.ruleId" class="text-muted-foreground/80">
+                        rule: {{ f.ruleId }}
+                      </span>
+                    </div>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        v-model="triageNotes[f.id]"
+                        placeholder="Optional note (persisted across future scans)..."
+                        class="h-8 rounded-sm bg-background border-border font-mono text-xs flex-1"
+                      />
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          v-for="opt in [
+                            { status: 'false_positive', label: 'False Positive' },
+                            { status: 'acknowledged', label: 'Acknowledge' },
+                            { status: 'accepted_risk', label: 'Accept Risk' },
+                          ] as const"
+                          :key="opt.status"
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          class="h-8 rounded-sm font-mono text-[11px]"
+                          :class="
+                            f.triage?.status === opt.status
+                              ? 'border-primary/50 bg-primary/12 text-primary'
+                              : 'border-border text-muted-foreground hover:text-foreground'
+                          "
+                          :disabled="triageSavingId === f.id"
+                          @click="saveTriage(f, opt.status)"
+                        >
+                          {{ opt.label }}
+                        </Button>
+                        <Button
+                          v-if="f.triage && f.triage.status !== 'open'"
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          class="h-8 rounded-sm font-mono text-[11px] gap-1 border-border text-muted-foreground hover:text-foreground"
+                          :disabled="triageSavingId === f.id"
+                          @click="saveTriage(f, 'open')"
+                        >
+                          <RotateCcw class="h-3 w-3" />
+                          Reopen
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

@@ -18,6 +18,8 @@ export interface RepoInfo {
   isPrivate: boolean;
   language: string | null;
   name: string;
+  pushedAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface TreeEntry {
@@ -178,7 +180,7 @@ export async function listUserRepos(
     const { data } = await octokit.rest.repos.listForAuthenticatedUser({
       per_page: 100,
       page,
-      sort: "updated",
+      sort: "pushed",
       affiliation: "owner,collaborator,organization_member",
       visibility,
     });
@@ -193,6 +195,8 @@ export async function listUserRepos(
         defaultBranch: repo.default_branch,
         language: repo.language ?? null,
         htmlUrl: repo.html_url,
+        pushedAt: repo.pushed_at ?? null,
+        updatedAt: repo.updated_at ?? null,
       });
     }
 

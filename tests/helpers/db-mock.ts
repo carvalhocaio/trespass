@@ -80,6 +80,9 @@ export function createDbMock(config: DbMockConfig = {}) {
   const updateSet = vi.fn(() => ({ where: updateWhere }));
   const update = vi.fn(() => ({ set: updateSet }));
 
+  const deleteWhere = vi.fn().mockResolvedValue(undefined);
+  const del = vi.fn(() => ({ where: deleteWhere }));
+
   const execute = vi.fn().mockResolvedValue(undefined);
 
   // The transaction callback receives the same client, so `selectResults` is
@@ -89,6 +92,7 @@ export function createDbMock(config: DbMockConfig = {}) {
     selectDistinctOn: select,
     insert,
     update,
+    delete: del,
     execute,
   };
   const transaction = vi.fn((run: (tx: typeof client) => unknown) =>
@@ -104,6 +108,7 @@ export function createDbMock(config: DbMockConfig = {}) {
     updateSet,
     updateWhere,
     updateReturningFn,
+    deleteWhere,
   };
 }
 

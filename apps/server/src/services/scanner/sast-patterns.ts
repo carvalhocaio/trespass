@@ -4,6 +4,7 @@ export interface SastMatch {
   description: string;
   line: number;
   remediation: string;
+  ruleId?: string;
   severity: "critical" | "high" | "medium" | "low" | "info";
   snippet: string;
   title: string;
@@ -156,30 +157,6 @@ const PATTERNS: SastPattern[] = [
     regex:
       /(?:rejectUnauthorized|verify)\s*[=:]\s*false|ssl_verify\s*=\s*False/,
   },
-  // ─── LLM-specific ─────────────────────────────────────────────────────────
-  {
-    id: "llm-user-in-system-prompt",
-    title: "User Input Interpolated into System Prompt",
-    description:
-      "Interpolating user-controlled content into the system prompt is the primary prompt injection vector (OWASP LLM01).",
-    severity: "high",
-    remediation:
-      "Never interpolate user content into the system prompt. Use the user/assistant message turns for user input. Apply input validation if dynamic system prompts are required.",
-    regex:
-      /system\s*[=:]\s*[`].*\$\{.*(?:req|request|input|user|body|query|param)/,
-    extensions: ["ts", "js", "tsx", "jsx", "py"],
-  },
-  {
-    id: "llm-dynamic-tool-call",
-    title: "Dynamic Tool/Function Name from User Input",
-    description:
-      "Constructing tool or function call names from user input can allow an attacker to invoke unintended tools.",
-    severity: "high",
-    remediation:
-      "Whitelist allowed tool names explicitly. Never derive a tool name from user-controlled content.",
-    regex: /tool(?:s|_name|Name)\s*[=:]\s*(?:req|request|input|body|query)/i,
-    extensions: ["ts", "js", "py"],
-  },
   // ─── Miscellaneous ────────────────────────────────────────────────────────
   {
     id: "debug-console-log",
@@ -244,6 +221,7 @@ export function scanFileForPatterns(
       seen.add(dedupeKey);
 
       matches.push({
+        ruleId: pattern.id,
         title: pattern.title,
         description: pattern.description,
         severity: pattern.severity,

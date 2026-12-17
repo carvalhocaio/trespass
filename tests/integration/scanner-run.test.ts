@@ -1,4 +1,5 @@
 import { runScan } from "@server/services/scanner";
+import { scanFileForAiSecurity } from "@server/services/scanner/ai-security";
 import { auditDependencies } from "@server/services/scanner/deps-auditor";
 import { reviewFileWithLlm } from "@server/services/scanner/llm-reviewer";
 import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
@@ -70,6 +71,10 @@ vi.mock("@trespass/github/tar", () => ({
   ArchiveLimitError: MockArchiveLimitError,
 }));
 
+vi.mock("@server/services/scanner/ai-security", () => ({
+  scanFileForAiSecurity: vi.fn(),
+}));
+
 vi.mock("@server/services/scanner/deps-auditor", () => ({
   auditDependencies: vi.fn(),
 }));
@@ -85,6 +90,8 @@ vi.mock("@server/services/scanner/sast-patterns", () => ({
 vi.mock("@server/services/scanner/secrets-detector", () => ({
   scanFileForSecrets: vi.fn(),
 }));
+
+const FINGERPRINT_HEX_24 = /^[0-9a-f]{24}$/;
 
 const OPENAI_CONFIG = {
   apiKey: "test-key",
@@ -112,6 +119,7 @@ function blob(path: string, size = 100) {
 
 const noSecrets = () => [];
 const noSast = () => [];
+const noAi = () => [];
 
 function findProgressStep(key: string) {
   const last = mockDb.progress.at(-1) as
@@ -134,6 +142,7 @@ beforeEach(() => {
   vi.mocked(auditDependencies).mockResolvedValue([]);
   vi.mocked(scanFileForSecrets).mockImplementation(noSecrets);
   vi.mocked(scanFileForPatterns).mockImplementation(noSast);
+  vi.mocked(scanFileForAiSecurity).mockImplementation(noAi);
   vi.mocked(reviewFileWithLlm).mockResolvedValue({ findings: [], error: null });
 });
 
@@ -374,7 +383,16 @@ describe("runScan — phaseCodeScan", () => {
     expect(reviewFileWithLlm).toHaveBeenCalledWith(
       "src/plain.ts",
       "secret code",
-      OPENAI_CONFIG
+      OPENAI_CONFIG,
+      [
+        {
+          category: "secret",
+          line: 3,
+          ruleId: null,
+          severity: "critical",
+          title: "API key",
+        },
+      ]
     );
     const step = findProgressStep("scan_code");
     expect(step?.status).toBe("warn");
@@ -390,7 +408,8 @@ describe("runScan — phaseCodeScan", () => {
     expect(reviewFileWithLlm).toHaveBeenCalledWith(
       "src/auth.ts",
       "export const login = 1;",
-      OPENAI_CONFIG
+      OPENAI_CONFIG,
+      []
     );
     const step = findProgressStep("scan_code");
     expect(step?.status).toBe("done");
@@ -866,5 +885,185 @@ describe("runScan — tarball archive primary path", () => {
     expect(getFileTree).not.toHaveBeenCalled();
     expect(mockDb.getScan().status).toBe("error");
     expect(mockDb.getScan().error).toContain("Bad credentials");
+  });
+
+  it("applies .trespass.yml filters, inline ignores, and computes fingerprints", async () => {
+    vi.mocked(downloadRepoArchive).mockResolvedValue({
+      commitSha: "deadbeef1234",
+      totalFiles: 3,
+      skippedBinary: 0,
+      skippedLarge: 0,
+      files: [
+        {
+          path: ".trespass.yml",
+          content: [
+            "min_severity: high",
+            "ignore_paths:",
+            "  - fixtures/**",
+            "ignore_rules:",
+            "  - weak-hash-md5",
+          ].join("\n"),
+          size: 80,
+        },
+        { path: "fixtures/demo.ts", content: "eval(x);", size: 7 },
+        {
+          path: "src/app.ts",
+          content: [
+            "const a = eval(suppressed); // trespass-ignore: eval-usage",
+            "const b = eval(kept);",
+          ].join("\n"),
+          size: 80,
+        },
+      ],
+    });
+    vi.mocked(scanFileForPatterns).mockReturnValue([
+      {
+        ruleId: "weak-hash-md5",
+        title: "Weak MD5",
+        description: "md5",
+        severity: "high",
+        line: 1,
+        snippet: "md5(x)",
+        remediation: "use sha256",
+      },
+      {
+        ruleId: "eval-usage",
+        title: "Eval suppressed inline",
+        description: "eval",
+        severity: "critical",
+        line: 1,
+        snippet: "eval(suppressed)",
+        remediation: "avoid eval",
+      },
+      {
+        ruleId: "eval-usage",
+        title: "Eval kept",
+        description: "eval",
+        severity: "critical",
+        line: 2,
+        snippet: "eval(kept)",
+        remediation: "avoid eval",
+      },
+    ]);
+    vi.mocked(scanFileForSecrets).mockReturnValue([
+      {
+        ruleId: "stripe-publishable-key",
+        title: "Stripe pk below min_severity",
+        description: "pk",
+        inComment: false,
+        severity: "medium",
+        line: 1,
+        snippet: "pk_live_123",
+        remediation: "env",
+      },
+    ]);
+
+    await runScan(makeInput());
+
+    const findings = mockDb.getFindings();
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      ruleId: "eval-usage",
+      title: "Eval kept",
+      fingerprint: expect.stringMatching(FINGERPRINT_HEX_24),
+    });
+    expect(mockDb.getScan()).toMatchObject({
+      branch: "main",
+      commitSha: "deadbeef1234",
+      status: "done",
+    });
+    expect(findProgressStep("repo_config")?.detail).toContain(
+      "1 ignored paths"
+    );
+  });
+
+  it("loads .trespass.yml during tree-scan fallback when present", async () => {
+    vi.mocked(downloadRepoArchive).mockResolvedValue(null);
+    vi.mocked(getFileTree).mockResolvedValue([
+      blob(".trespass.yml"),
+      blob("src/app.ts"),
+    ]);
+    vi.mocked(getFileContent).mockImplementation((_ok, _o, _r, path) => {
+      if (path === ".trespass.yml") {
+        return Promise.resolve("min_severity: invalid_level");
+      }
+      return Promise.resolve("const x = 1;");
+    });
+
+    await runScan(makeInput());
+
+    expect(findProgressStep("repo_config")?.status).toBe("warn");
+    expect(findProgressStep("repo_config")?.detail).toContain("invalid_level");
+  });
+
+  it("persists AI/MCP findings with category 'ai' and forwards static context to LLM", async () => {
+    vi.mocked(downloadRepoArchive).mockResolvedValue({
+      commitSha: "cafe1234",
+      totalFiles: 1,
+      skippedBinary: 0,
+      skippedLarge: 0,
+      files: [
+        {
+          path: ".cursor/mcp.json",
+          content: '{"mcpServers":{}}\n// line 2',
+          size: 28,
+        },
+      ],
+    });
+    vi.mocked(scanFileForAiSecurity).mockReturnValue([
+      {
+        ruleId: "mcp-hardcoded-env-secret",
+        title: "Hardcoded Secret in MCP Server",
+        description: "mcp secret",
+        severity: "critical",
+        line: 1,
+        snippet: '"GITHUB_TOKEN": "ghp_..."',
+        remediation: "use env var",
+      },
+      {
+        ruleId: "mcp-unpinned-npx",
+        title: "Unpinned npx package",
+        description: "unpinned",
+        severity: "medium",
+        line: 2,
+        snippet: "npx -y foo",
+        remediation: "pin version",
+      },
+    ]);
+    vi.mocked(reviewFileWithLlm).mockResolvedValue({
+      findings: [],
+      error: null,
+    });
+
+    await runScan(
+      makeInput({
+        llmConfig: OPENAI_CONFIG,
+      })
+    );
+
+    const findings = mockDb.getFindings();
+    expect(findings).toHaveLength(2);
+    expect(findings.every((f) => f.category === "ai")).toBe(true);
+    expect(reviewFileWithLlm).toHaveBeenCalledWith(
+      ".cursor/mcp.json",
+      '{"mcpServers":{}}\n// line 2',
+      OPENAI_CONFIG,
+      [
+        {
+          category: "ai",
+          line: 1,
+          ruleId: "mcp-hardcoded-env-secret",
+          severity: "critical",
+          title: "Hardcoded Secret in MCP Server",
+        },
+        {
+          category: "ai",
+          line: 2,
+          ruleId: "mcp-unpinned-npx",
+          severity: "medium",
+          title: "Unpinned npx package",
+        },
+      ]
+    );
   });
 });

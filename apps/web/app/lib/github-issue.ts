@@ -7,7 +7,12 @@
  * are therefore never allowed to reach the issue body.
  */
 
-export type IssueFindingCategory = "secret" | "dependency" | "sast" | "llm";
+export type IssueFindingCategory =
+  | "secret"
+  | "dependency"
+  | "sast"
+  | "ai"
+  | "llm";
 
 export interface IssueFinding {
   category: IssueFindingCategory;

@@ -42,9 +42,12 @@ interface Repo {
     finishedAt: string | null;
   } | null;
   name: string;
+  pushedAt?: string | null;
 }
 
 interface RepoScanHistoryItem {
+  branch?: string | null;
+  commitSha?: string | null;
   createdAt: string;
   error: string | null;
   finishedAt: string | null;
@@ -224,6 +227,26 @@ function formatDate(iso: string | null): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function formatRelative(iso: string | null | undefined): string {
+  if (!iso) {
+    return "";
+  }
+  const diffSec = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  const units: [number, string][] = [
+    [31_536_000, "y"],
+    [2_592_000, "mo"],
+    [86_400, "d"],
+    [3600, "h"],
+    [60, "m"],
+  ];
+  for (const [size, label] of units) {
+    if (diffSec >= size) {
+      return `${Math.floor(diffSec / size)}${label} ago`;
+    }
+  }
+  return "just now";
 }
 
 onMounted(async () => {
@@ -466,6 +489,9 @@ onMounted(async () => {
                 class="flex items-center gap-2.5 mt-0.5 text-xs font-mono text-muted-foreground"
               >
                 <span v-if="repo.language">{{ repo.language }}</span>
+                <span v-if="repo.pushedAt" class="tabular">
+                  · pushed {{ formatRelative(repo.pushedAt) }}
+                </span>
                 <span v-if="repo.lastScan?.finishedAt" class="tabular">
                   · last {{ formatDate(repo.lastScan.finishedAt) }}
                 </span>
@@ -587,12 +613,15 @@ onMounted(async () => {
             <span class="text-foreground font-medium uppercase">
               {{ item.status }}
             </span>
-            <span
-              class="text-muted-foreground inline-flex items-center gap-1 tabular"
-            >
-              <Clock class="h-3 w-3" />
-              {{ formatDate(item.createdAt) }}
-            </span>
+            <div class="flex items-center gap-2 text-muted-foreground tabular">
+              <span v-if="item.commitSha" class="text-primary">
+                {{ item.commitSha.slice(0, 7) }}
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Clock class="h-3 w-3" />
+                {{ formatDate(item.createdAt) }}
+              </span>
+            </div>
           </div>
           <div
             v-if="item.summary"

@@ -22,6 +22,7 @@ export interface DepsVuln {
   manifestPath: string;
   packageName: string;
   remediation: string;
+  ruleId?: string;
   severity: SeverityLevel;
   title: string;
 }
@@ -213,7 +214,9 @@ export async function auditDependencies(
       const vuln = hydrated ? { ...rawVuln, ...hydrated } : rawVuln;
       const fixed = fixedVersion(vuln);
 
+      const cveId = findCve(vuln);
       findings.push({
+        ruleId: cveId ?? vuln.id,
         packageName: dep.name,
         installedVersion: dep.version,
         ecosystem: dep.findingEcosystem,
@@ -222,7 +225,7 @@ export async function auditDependencies(
         title: vuln.summary ?? `Vulnerability in ${dep.name}`,
         description:
           vuln.details ?? vuln.summary ?? "See OSV entry for details.",
-        cveId: findCve(vuln),
+        cveId,
         fixedIn: fixed,
         remediation: fixed
           ? `Update ${dep.name} to version ${fixed} or later.`

@@ -35,7 +35,15 @@ export const findingCategoryEnum = pgEnum("finding_category", [
   "secret",
   "dependency",
   "sast",
+  "ai",
   "llm",
+]);
+
+export const findingTriageStatusEnum = pgEnum("finding_triage_status", [
+  "open",
+  "false_positive",
+  "acknowledged",
+  "accepted_risk",
 ]);
 
 export const llmProviderEnum = pgEnum("llm_provider", [
@@ -83,6 +91,8 @@ export const repository = pgTable(
     defaultBranch: text("default_branch").default("main").notNull(),
     language: text("language"),
     htmlUrl: text("html_url").notNull(),
+    pushedAt: timestamp("pushed_at"),
+    githubUpdatedAt: timestamp("github_updated_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -95,6 +105,7 @@ export const repository = pgTable(
       table.githubId
     ),
     index("repository_userId_idx").on(table.userId),
+    index("repository_userId_pushedAt_idx").on(table.userId, table.pushedAt),
   ]
 );
 
@@ -135,6 +146,9 @@ export const scan = pgTable(
       filesScanned: number;
       llmEnriched: boolean;
     }>(),
+    // Git target metadata for traceability and scan-to-scan diffs
+    branch: text("branch"),
+    commitSha: text("commit_sha"),
     error: text("error"),
     startedAt: timestamp("started_at"),
     finishedAt: timestamp("finished_at"),
@@ -165,6 +179,10 @@ export const finding = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     category: findingCategoryEnum("category").notNull(),
     severity: severityEnum("severity").notNull(),
+    // Stable rule identifier (e.g. "aws-access-key", "eval-usage", "CVE-...")
+    ruleId: text("rule_id"),
+    // Line-independent hash so triages and scan diffs survive edits
+    fingerprint: text("fingerprint"),
     title: text("title").notNull(),
     description: text("description").notNull(),
     // File path relative to repo root
@@ -184,6 +202,39 @@ export const finding = pgTable(
     index("finding_repoId_idx").on(table.repoId),
     index("finding_userId_idx").on(table.userId),
     index("finding_severity_idx").on(table.severity),
+    index("finding_repoId_fingerprint_idx").on(table.repoId, table.fingerprint),
+  ]
+);
+
+// ─── findingTriage ────────────────────────────────────────────────────────────
+// Persistent per-repository finding triage keyed by stable fingerprint.
+
+export const findingTriage = pgTable(
+  "finding_triage",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repository.id, { onDelete: "cascade" }),
+    fingerprint: text("fingerprint").notNull(),
+    status: findingTriageStatusEnum("status").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("finding_triage_user_repo_fp_unique").on(
+      table.userId,
+      table.repoId,
+      table.fingerprint
+    ),
+    index("finding_triage_repoId_idx").on(table.repoId),
   ]
 );
 
@@ -196,6 +247,7 @@ export const userSecretRelations = relations(userSecret, ({ one }) => ({
 export const repositoryRelations = relations(repository, ({ one, many }) => ({
   user: one(user, { fields: [repository.userId], references: [user.id] }),
   scans: many(scan),
+  triages: many(findingTriage),
 }));
 
 export const scanRelations = relations(scan, ({ one, many }) => ({
@@ -214,4 +266,12 @@ export const findingRelations = relations(finding, ({ one }) => ({
     references: [repository.id],
   }),
   user: one(user, { fields: [finding.userId], references: [user.id] }),
+}));
+
+export const findingTriageRelations = relations(findingTriage, ({ one }) => ({
+  repository: one(repository, {
+    fields: [findingTriage.repoId],
+    references: [repository.id],
+  }),
+  user: one(user, { fields: [findingTriage.userId], references: [user.id] }),
 }));

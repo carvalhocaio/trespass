@@ -1,15 +1,70 @@
 import { createDb } from "@trespass/db";
-import { repository, scan, userSecret } from "@trespass/db/schema/app";
+import {
+  finding,
+  findingTriage,
+  repository,
+  scan,
+  userSecret,
+} from "@trespass/db/schema/app";
 import { createOctokit, listUserRepos } from "@trespass/github";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { nanoid } from "nanoid";
+import { z } from "zod";
 
 import { resolveGitHubToken } from "../lib/github-token";
 import type { AppEnv } from "../types";
 
 const SCAN_HISTORY_LIMIT = 20;
+const SUPPRESSED_TRIAGE_STATUSES = ["false_positive", "accepted_risk"] as const;
+
+const triageBodySchema = z.object({
+  fingerprint: z.string().min(1).max(64),
+  status: z.enum(["open", "false_positive", "acknowledged", "accepted_risk"]),
+  note: z.string().max(500).optional().nullable(),
+});
+
+interface ScanSummaryShape {
+  critical: number;
+  filesScanned: number;
+  high: number;
+  info: number;
+  llmEnriched: boolean;
+  low: number;
+  medium: number;
+  suppressedCount?: number;
+  total: number;
+}
+
+function adjustSummaryForSuppressed(
+  summary: ScanSummaryShape,
+  suppressedFindings: {
+    severity: "critical" | "high" | "info" | "low" | "medium";
+  }[]
+): ScanSummaryShape {
+  if (suppressedFindings.length === 0) {
+    return summary;
+  }
+  const counts = {
+    critical: summary.critical ?? 0,
+    high: summary.high ?? 0,
+    medium: summary.medium ?? 0,
+    low: summary.low ?? 0,
+    info: summary.info ?? 0,
+  };
+  for (const f of suppressedFindings) {
+    counts[f.severity] = Math.max(0, counts[f.severity] - 1);
+  }
+  const total =
+    counts.critical + counts.high + counts.medium + counts.low + counts.info;
+  return {
+    ...summary,
+    ...counts,
+    total,
+    suppressedCount: suppressedFindings.length,
+  };
+}
 
 export const reposRoute = new Hono<AppEnv>()
   // GET /api/repos — list repos synced to DB, each with its latest scan
@@ -21,7 +76,10 @@ export const reposRoute = new Hono<AppEnv>()
       .select()
       .from(repository)
       .where(eq(repository.userId, user.id))
-      .orderBy(desc(repository.updatedAt));
+      .orderBy(
+        sql`${repository.pushedAt} desc nulls last`,
+        asc(repository.fullName)
+      );
 
     if (repos.length === 0) {
       return c.json([]);
@@ -42,18 +100,90 @@ export const reposRoute = new Hono<AppEnv>()
 
     const latestScanByRepo = new Map(latestScans.map((s) => [s.repoId, s]));
 
+    // Subtract findings marked false_positive / accepted_risk so dashboard posture
+    // reflects active risks without rewriting historical scan summaries.
+    const suppressedByScan = new Map<
+      string,
+      { severity: "critical" | "high" | "info" | "low" | "medium" }[]
+    >();
+    const doneWithFindings = latestScans.filter(
+      (s) => s.status === "done" && (s.summary?.total ?? 0) > 0
+    );
+
+    if (doneWithFindings.length > 0) {
+      const doneRepoIds = doneWithFindings.map((s) => s.repoId);
+      const triages = await db
+        .select({
+          repoId: findingTriage.repoId,
+          fingerprint: findingTriage.fingerprint,
+        })
+        .from(findingTriage)
+        .where(
+          and(
+            eq(findingTriage.userId, user.id),
+            inArray(findingTriage.repoId, doneRepoIds),
+            inArray(findingTriage.status, [...SUPPRESSED_TRIAGE_STATUSES])
+          )
+        );
+
+      if (triages.length > 0) {
+        const suppressedSetByRepo = new Map<string, Set<string>>();
+        for (const t of triages) {
+          const set = suppressedSetByRepo.get(t.repoId) ?? new Set<string>();
+          set.add(t.fingerprint);
+          suppressedSetByRepo.set(t.repoId, set);
+        }
+        const scanIds = doneWithFindings.map((s) => s.id);
+        const fps = [...new Set(triages.map((t) => t.fingerprint))];
+        const matchedFindings = await db
+          .select({
+            scanId: finding.scanId,
+            repoId: finding.repoId,
+            fingerprint: finding.fingerprint,
+            severity: finding.severity,
+          })
+          .from(finding)
+          .where(
+            and(
+              inArray(finding.scanId, scanIds),
+              inArray(finding.fingerprint, fps)
+            )
+          );
+
+        for (const f of matchedFindings) {
+          if (
+            f.fingerprint &&
+            suppressedSetByRepo.get(f.repoId)?.has(f.fingerprint)
+          ) {
+            const list = suppressedByScan.get(f.scanId) ?? [];
+            list.push({ severity: f.severity });
+            suppressedByScan.set(f.scanId, list);
+          }
+        }
+      }
+    }
+
     const result = repos.map((r) => {
       const lastScan = latestScanByRepo.get(r.id);
+      if (!lastScan) {
+        return { ...r, lastScan: null };
+      }
+      const suppressed = suppressedByScan.get(lastScan.id) ?? [];
+      const summary =
+        lastScan.summary && suppressed.length > 0
+          ? adjustSummaryForSuppressed(
+              lastScan.summary as ScanSummaryShape,
+              suppressed
+            )
+          : lastScan.summary;
       return {
         ...r,
-        lastScan: lastScan
-          ? {
-              id: lastScan.id,
-              status: lastScan.status,
-              summary: lastScan.summary,
-              finishedAt: lastScan.finishedAt,
-            }
-          : null,
+        lastScan: {
+          id: lastScan.id,
+          status: lastScan.status,
+          summary,
+          finishedAt: lastScan.finishedAt,
+        },
       };
     });
 
@@ -80,6 +210,8 @@ export const reposRoute = new Hono<AppEnv>()
         id: scan.id,
         status: scan.status,
         includeLlm: scan.includeLlm,
+        branch: scan.branch,
+        commitSha: scan.commitSha,
         summary: scan.summary,
         error: scan.error,
         startedAt: scan.startedAt,
@@ -92,6 +224,73 @@ export const reposRoute = new Hono<AppEnv>()
       .limit(SCAN_HISTORY_LIMIT);
 
     return c.json(scans);
+  })
+  // PUT /api/repos/:id/triage — persist or clear triage status for a fingerprint
+  .put("/:id/triage", async (c) => {
+    const user = c.get("user");
+    const repoId = c.req.param("id");
+    const body = await c.req.json().catch(() => null);
+    const parsed = triageBodySchema.safeParse(body);
+
+    if (!parsed.success) {
+      throw new HTTPException(400, {
+        message: parsed.error.issues[0]?.message ?? "Invalid triage payload",
+      });
+    }
+
+    const db = createDb();
+    const [ownedRepo] = await db
+      .select({ id: repository.id })
+      .from(repository)
+      .where(and(eq(repository.id, repoId), eq(repository.userId, user.id)))
+      .limit(1);
+
+    if (!ownedRepo) {
+      throw new HTTPException(404, { message: "Repository not found" });
+    }
+
+    const { fingerprint, status, note } = parsed.data;
+    if (status === "open") {
+      await db
+        .delete(findingTriage)
+        .where(
+          and(
+            eq(findingTriage.userId, user.id),
+            eq(findingTriage.repoId, repoId),
+            eq(findingTriage.fingerprint, fingerprint)
+          )
+        );
+      return c.json({ ok: true, triage: null });
+    }
+
+    const cleanNote = note?.trim() ? note.trim() : null;
+    await db
+      .insert(findingTriage)
+      .values({
+        id: nanoid(),
+        userId: user.id,
+        repoId,
+        fingerprint,
+        status,
+        note: cleanNote,
+      })
+      .onConflictDoUpdate({
+        target: [
+          findingTriage.userId,
+          findingTriage.repoId,
+          findingTriage.fingerprint,
+        ],
+        set: {
+          status,
+          note: cleanNote,
+          updatedAt: new Date(),
+        },
+      });
+
+    return c.json({
+      ok: true,
+      triage: { fingerprint, status, note: cleanNote },
+    });
   })
   // POST /api/repos/sync — fetch repos from GitHub and upsert to DB
   .post("/sync", async (c) => {
@@ -139,18 +338,22 @@ export const reposRoute = new Hono<AppEnv>()
           defaultBranch: r.defaultBranch,
           language: r.language,
           htmlUrl: r.htmlUrl,
+          pushedAt: r.pushedAt ? new Date(r.pushedAt) : null,
+          githubUpdatedAt: r.updatedAt ? new Date(r.updatedAt) : null,
         }))
       )
       .onConflictDoUpdate({
         target: [repository.userId, repository.githubId],
         set: {
-          name: repository.name,
-          fullName: repository.fullName,
-          description: repository.description,
-          isPrivate: repository.isPrivate,
-          defaultBranch: repository.defaultBranch,
-          language: repository.language,
-          htmlUrl: repository.htmlUrl,
+          name: sql`excluded.name`,
+          fullName: sql`excluded.full_name`,
+          description: sql`excluded.description`,
+          isPrivate: sql`excluded.is_private`,
+          defaultBranch: sql`excluded.default_branch`,
+          language: sql`excluded.language`,
+          htmlUrl: sql`excluded.html_url`,
+          pushedAt: sql`excluded.pushed_at`,
+          githubUpdatedAt: sql`excluded.github_updated_at`,
           updatedAt: new Date(),
         },
       });
