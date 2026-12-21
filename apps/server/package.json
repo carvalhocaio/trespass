@@ -21,6 +21,7 @@
     "@trespass/db": "workspace:*",
     "@trespass/env": "workspace:*",
     "@trespass/github": "workspace:*",
+    "@trespass/scanner": "workspace:*",
     "better-auth": "catalog:",
     "dotenv": "catalog:",
     "drizzle-orm": "^0.45.2",

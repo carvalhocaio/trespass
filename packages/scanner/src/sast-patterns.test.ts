@@ -1,6 +1,6 @@
-import { MAX_LINE_LENGTH } from "@server/services/scanner/limits";
-import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
 import { describe, expect, it } from "vitest";
+import { MAX_LINE_LENGTH } from "./limits";
+import { scanFileForPatterns } from "./sast-patterns";
 
 describe("scanFileForPatterns", () => {
   it("deduplicates pattern matches on the same line", () => {

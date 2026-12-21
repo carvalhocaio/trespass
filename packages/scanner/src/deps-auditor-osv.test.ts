@@ -1,5 +1,5 @@
-import { auditDependencies } from "@server/services/scanner/deps-auditor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { auditDependencies } from "./deps-auditor";
 
 const MOCK_VULN = {
   id: "GHSA-test-1234-abcd",

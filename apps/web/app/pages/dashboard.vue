@@ -58,9 +58,45 @@ interface RepoScanHistoryItem {
   summary: ScanSummary | null;
 }
 
+interface PortfolioPosture {
+  activeFindings: {
+    critical: number;
+    high: number;
+    info: number;
+    low: number;
+    medium: number;
+    total: number;
+  };
+  byCategory: {
+    ai: number;
+    dependency: number;
+    llm: number;
+    sast: number;
+    secret: number;
+  };
+  recentTrend: {
+    critical: number;
+    finishedAt: string | null;
+    high: number;
+    repoFullName: string;
+    scanId: string;
+    total: number;
+  }[];
+  suppressedCount: number;
+  topRules: {
+    category: "ai" | "dependency" | "llm" | "sast" | "secret";
+    count: number;
+    repoCount: number;
+    ruleId: string;
+    severity: "critical" | "high" | "info" | "low" | "medium";
+  }[];
+}
+
 type RepoFilter = "all" | "critical_high" | "clean" | "unscanned" | "private";
 
 const repos = ref<Repo[]>([]);
+const portfolio = ref<PortfolioPosture | null>(null);
+const showPostureDetails = ref(true);
 const search = ref("");
 const activeFilter = ref<RepoFilter>("all");
 const loadingRepos = ref(true);
@@ -138,12 +174,70 @@ const filteredRepos = computed(() => {
   });
 });
 
+const categoryBreakdown = computed(() => {
+  const counts = portfolio.value?.byCategory;
+  const total = portfolio.value?.activeFindings.total ?? 0;
+  const entries: {
+    id: keyof PortfolioPosture["byCategory"];
+    label: string;
+  }[] = [
+    { id: "secret", label: "secrets" },
+    { id: "dependency", label: "deps" },
+    { id: "sast", label: "sast" },
+    { id: "ai", label: "ai / mcp" },
+    { id: "llm", label: "llm review" },
+  ];
+  return entries.map((e) => {
+    const count = counts ? counts[e.id] : 0;
+    const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+    return { ...e, count, pct };
+  });
+});
+
+const trendMax = computed(() => {
+  const list = portfolio.value?.recentTrend ?? [];
+  return Math.max(1, ...list.map((t) => t.total));
+});
+
+function severityDotColor(
+  sev: "critical" | "high" | "info" | "low" | "medium"
+): string {
+  return `var(--sev-${sev})`;
+}
+
+function trendBarStyle(pt: PortfolioPosture["recentTrend"][number]): {
+  backgroundColor: string;
+  height: string;
+} {
+  const pct =
+    pt.total === 0
+      ? 12
+      : Math.max(18, Math.round((pt.total / trendMax.value) * 100));
+  let color = "var(--primary)";
+  if (pt.critical > 0) {
+    color = "var(--sev-critical)";
+  } else if (pt.high > 0) {
+    color = "var(--sev-high)";
+  } else if (pt.total === 0) {
+    color = "var(--sev-clean)";
+  }
+  return { height: `${pct}%`, backgroundColor: color };
+}
+
 async function fetchRepos() {
   try {
     const res = await apiFetch<Repo[]>("/api/repos");
     repos.value = res ?? [];
   } catch {
     toast.error("Failed to load repositories");
+  }
+}
+
+async function fetchPosture() {
+  try {
+    portfolio.value = await apiFetch<PortfolioPosture>("/api/repos/posture");
+  } catch {
+    portfolio.value = null;
   }
 }
 
@@ -162,7 +256,7 @@ async function syncRepos() {
     } else {
       toast.success(`Synced ${res.synced} repositories`);
     }
-    await fetchRepos();
+    await Promise.all([fetchRepos(), fetchPosture()]);
   } catch (err) {
     toast.error(readApiErrorMessage(err, "Failed to sync repositories"));
   } finally {
@@ -251,7 +345,7 @@ function formatRelative(iso: string | null | undefined): string {
 
 onMounted(async () => {
   try {
-    await Promise.all([fetchRepos(), loadLlmStatus()]);
+    await Promise.all([fetchRepos(), fetchPosture(), loadLlmStatus()]);
   } finally {
     loadingRepos.value = false;
   }
@@ -331,7 +425,17 @@ onMounted(async () => {
         class="mb-3 flex items-center justify-between border-b border-border pb-2 text-[11px] text-muted-foreground"
       >
         <span>~/posture</span>
-        <span class="text-primary">LIVE</span>
+        <div class="flex items-center gap-3">
+          <button
+            v-if="portfolio && (portfolio.activeFindings.total > 0 || portfolio.recentTrend.length > 0)"
+            type="button"
+            class="text-[10px] uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors"
+            @click="showPostureDetails = !showPostureDetails"
+          >
+            {{ showPostureDetails ? "hide breakdown" : "breakdown" }}
+          </button>
+          <span class="text-primary">LIVE</span>
+        </div>
       </div>
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div>
@@ -368,6 +472,117 @@ onMounted(async () => {
           <p class="text-xl font-bold text-muted-foreground tabular mt-0.5">
             {{ posture.unscanned }}
           </p>
+        </div>
+      </div>
+
+      <!-- Portfolio breakdown (categories, top recurring rules, recent scan trend) -->
+      <div
+        v-if="showPostureDetails && portfolio && (portfolio.activeFindings.total > 0 || portfolio.recentTrend.length > 0)"
+        class="mt-4 pt-4 border-t border-border space-y-4"
+      >
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <!-- Category distribution -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <p
+                class="text-[10px] uppercase tracking-wider text-muted-foreground"
+              >
+                active by category
+              </p>
+              <span
+                v-if="portfolio.suppressedCount > 0"
+                class="text-[10px] text-muted-foreground tabular"
+              >
+                {{ portfolio.suppressedCount }}
+                triaged
+              </span>
+            </div>
+            <div class="space-y-1.5">
+              <div
+                v-for="cat in categoryBreakdown"
+                :key="cat.id"
+                class="flex items-center gap-2.5 text-[11px]"
+              >
+                <span class="w-20 text-muted-foreground shrink-0">
+                  {{ cat.label }}
+                </span>
+                <div
+                  class="flex-1 h-1.5 bg-background border border-border/60 rounded-xs overflow-hidden"
+                >
+                  <div
+                    class="h-full bg-primary transition-all"
+                    :style="{ width: `${cat.pct}%` }"
+                  />
+                </div>
+                <span class="w-8 text-right tabular text-foreground">
+                  {{ cat.count }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top recurring rules -->
+          <div>
+            <p
+              class="text-[10px] uppercase tracking-wider text-muted-foreground mb-2"
+            >
+              top recurring rules
+            </p>
+            <div
+              v-if="portfolio.topRules.length === 0"
+              class="text-[11px] text-muted-foreground py-2"
+            >
+              No active recurring rules.
+            </div>
+            <div v-else class="space-y-1.5">
+              <div
+                v-for="rule in portfolio.topRules"
+                :key="rule.ruleId"
+                class="flex items-center justify-between gap-2 text-[11px]"
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    class="h-1.5 w-1.5 rounded-full shrink-0"
+                    :style="{ backgroundColor: severityDotColor(rule.severity) }"
+                  />
+                  <span class="text-foreground truncate"
+                    >{{ rule.ruleId }}</span
+                  >
+                </div>
+                <span class="text-muted-foreground shrink-0 tabular">
+                  ×{{ rule.count }}
+                  · {{ rule.repoCount }}
+                  {{ rule.repoCount === 1 ? "repo" : "repos" }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent scan trend -->
+        <div
+          v-if="portfolio.recentTrend.length > 0"
+          class="pt-3 border-t border-border/60 flex items-center justify-between gap-4"
+        >
+          <span
+            class="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0"
+          >
+            recent scans
+          </span>
+          <div class="flex items-end gap-1.5 h-7">
+            <NuxtLink
+              v-for="pt in portfolio.recentTrend"
+              :key="pt.scanId"
+              :to="`/scans/${pt.scanId}`"
+              :title="`${pt.repoFullName} — ${pt.total} findings (${pt.critical}C / ${pt.high}H)`"
+              class="w-3 h-full flex items-end group"
+            >
+              <span
+                class="w-full rounded-t-xs opacity-80 group-hover:opacity-100 transition-opacity"
+                :style="trendBarStyle(pt)"
+              />
+            </NuxtLink>
+          </div>
         </div>
       </div>
     </div>

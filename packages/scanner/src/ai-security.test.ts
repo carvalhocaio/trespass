@@ -1,9 +1,6 @@
-import {
-  isMcpConfigFile,
-  scanFileForAiSecurity,
-} from "@server/services/scanner/ai-security";
-import { MAX_LINE_LENGTH } from "@server/services/scanner/limits";
 import { describe, expect, it } from "vitest";
+import { isMcpConfigFile, scanFileForAiSecurity } from "./ai-security";
+import { MAX_LINE_LENGTH } from "./limits";
 
 describe("isMcpConfigFile", () => {
   it("recognizes standard MCP and Claude Desktop config filenames", () => {
@@ -180,6 +177,10 @@ describe("scanFileForAiSecurity — MCP config auditing", () => {
           },
           nonStringCmd: {
             command: 123,
+          },
+          emptyArgs: {
+            command: "npx",
+            args: ["-y"],
           },
         },
       },

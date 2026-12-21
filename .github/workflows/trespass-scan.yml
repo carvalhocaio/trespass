@@ -1,0 +1,25 @@
+name: Trespass Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trespass:
+    name: Trespass Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trespass
+        uses: ./
+        with:
+          fail-on: critical
+          upload-sarif: "true"

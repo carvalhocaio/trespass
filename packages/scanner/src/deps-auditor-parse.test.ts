@@ -1,8 +1,5 @@
-import {
-  parseNpmDeps,
-  parsePythonDeps,
-} from "@server/services/scanner/deps-auditor";
 import { describe, expect, it } from "vitest";
+import { parseNpmDeps, parsePythonDeps } from "./deps-auditor";
 
 describe("parseNpmDeps", () => {
   it("parses production dependencies", () => {

@@ -40,10 +40,17 @@ vi.mock("@trespass/crypto", () => ({
   })),
 }));
 
-const scannerSpies = vi.hoisted(() => ({ runScan: vi.fn() }));
+const queueSpies = vi.hoisted(() => ({
+  enqueueScan: vi.fn(),
+  recoverInterruptedScans: vi.fn().mockResolvedValue({
+    failedRunning: 0,
+    requeued: 0,
+  }),
+}));
 
-vi.mock("@server/services/scanner/index", () => ({
-  runScan: scannerSpies.runScan,
+vi.mock("@server/services/scanner/queue", () => ({
+  enqueueScan: queueSpies.enqueueScan,
+  recoverInterruptedScans: queueSpies.recoverInterruptedScans,
 }));
 
 const dbHolder = vi.hoisted(() => ({
@@ -60,11 +67,6 @@ vi.mock("@server/lib/logger", () => ({
   logger: { error: loggerSpies.error, fatal: loggerSpies.fatal },
 }));
 
-const flushMacrotask = () =>
-  new Promise<void>((resolve) => {
-    setImmediate(resolve);
-  });
-
 describe("functional: /api/scans", () => {
   let app: Awaited<ReturnType<typeof import("@server/index").createApp>>;
 
@@ -76,8 +78,7 @@ describe("functional: /api/scans", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authSpies.getAccessToken.mockResolvedValue(null);
-    scannerSpies.runScan.mockReset();
-    scannerSpies.runScan.mockResolvedValue(undefined);
+    queueSpies.enqueueScan.mockReset();
     dbHolder.db = createDbMock();
   });
 
@@ -381,8 +382,8 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(201);
-    await flushMacrotask();
-    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+    expect(queueSpies.enqueueScan).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({
         pat: "gho_oauth",
         llmConfig: null,
@@ -415,22 +416,14 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(201);
-    await flushMacrotask();
-    expect(scannerSpies.runScan).toHaveBeenCalledWith(
-      expect.objectContaining({
-        repoId: "repo-1",
-        userId: "user-1",
-        owner: "owner",
-        repoName: "repo",
-        defaultBranch: "main",
-        pat: "dec(enc(pat))",
-        llmConfig: {
-          provider: "openai",
-          apiKey: "dec(enc(key))",
-          model: "gpt-4o",
-        },
-      })
-    );
+    expect(queueSpies.enqueueScan).toHaveBeenCalledWith(expect.any(String), {
+      pat: "dec(enc(pat))",
+      llmConfig: {
+        provider: "openai",
+        apiKey: "dec(enc(key))",
+        model: "gpt-4o",
+      },
+    });
   });
 
   it("POST / passes a null LLM config when the LLM key is absent", async () => {
@@ -452,8 +445,8 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(201);
-    await flushMacrotask();
-    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+    expect(queueSpies.enqueueScan).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({ llmConfig: null })
     );
   });
@@ -482,13 +475,13 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(201);
-    await flushMacrotask();
-    expect(scannerSpies.runScan).toHaveBeenCalledWith(
+    expect(queueSpies.enqueueScan).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({ llmConfig: null })
     );
   });
 
-  it("POST / responds 201 without awaiting the background scan", async () => {
+  it("POST / responds 201 and enqueues the scan asynchronously", async () => {
     const repo = {
       id: "repo-1",
       fullName: "owner/repo",
@@ -500,7 +493,6 @@ describe("functional: /api/scans", () => {
       selectResults: [[repo], [secret]],
       insertReturning: [newScan],
     });
-    scannerSpies.runScan.mockReturnValue(new Promise<void>(() => undefined));
 
     const res = await app.request("/api/scans", {
       method: "POST",
@@ -510,38 +502,7 @@ describe("functional: /api/scans", () => {
 
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ scan: newScan });
-    await flushMacrotask();
-    expect(scannerSpies.runScan).toHaveBeenCalled();
-  });
-
-  it("POST / logs a redacted reason when the background scan rejects", async () => {
-    const repo = {
-      id: "repo-1",
-      fullName: "owner/repo",
-      defaultBranch: "main",
-    };
-    const secret = { githubPatEnc: "enc(pat)", llmApiKeyEnc: null };
-    dbHolder.db = createDbMock({
-      selectResults: [[repo], [secret]],
-      insertReturning: [{ id: "scan-new", status: "queued" }],
-    });
-    scannerSpies.runScan.mockRejectedValue(
-      new Error(`worker died using ghp_${"a".repeat(36)}`)
-    );
-
-    const res = await app.request("/api/scans", {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ repoId: "repo-1" }),
-    });
-
-    expect(res.status).toBe(201);
-    await flushMacrotask();
-    await flushMacrotask();
-    expect(loggerSpies.error).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: "worker died using [redacted]" }),
-      "background scan failed"
-    );
+    expect(queueSpies.enqueueScan).toHaveBeenCalledTimes(1);
   });
 
   it("POST / runs the quota checks and the insert in one transaction", async () => {
@@ -587,5 +548,281 @@ describe("functional: /api/scans", () => {
     });
 
     expect(res.status).toBe(500);
+  });
+
+  it("GET /:id/sarif returns 404 when the scan does not exist", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/scans/missing/sarif");
+
+    expect(res.status).toBe(404);
+  });
+
+  it("GET /:id/sarif exports SARIF 2.1.0 excluding suppressed triaged findings by default", async () => {
+    const findings = [
+      {
+        id: "f-active",
+        category: "sast",
+        severity: "high",
+        ruleId: "eval-usage",
+        title: "Dangerous eval",
+        description: "eval call",
+        file: "src/app.ts",
+        line: 3,
+        snippet: "eval(x)",
+        remediation: "Avoid eval",
+        fingerprint: "fp-active",
+      },
+      {
+        id: "f-fp",
+        category: "sast",
+        severity: "medium",
+        ruleId: "cors-wildcard",
+        title: "CORS Wildcard",
+        description: "cors",
+        file: "src/api.ts",
+        line: 8,
+        snippet: "origin: '*'",
+        remediation: "Restrict origin",
+        fingerprint: "fp-suppressed",
+      },
+    ];
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [{ id: "scan-1", repoId: "repo-1", repoFullName: "owner/repo" }],
+        findings,
+        [{ fingerprint: "fp-suppressed", status: "false_positive" }],
+      ],
+    });
+
+    const res = await app.request("/api/scans/scan-1/sarif");
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/sarif+json");
+    expect(res.headers.get("content-disposition")).toContain(
+      'filename="trespass-owner-repo-scan-1.sarif"'
+    );
+    const body = (await res.json()) as {
+      version: string;
+      runs: { results: { ruleId: string }[] }[];
+    };
+    expect(body.version).toBe("2.1.0");
+    expect(body.runs[0]?.results).toHaveLength(1);
+    expect(body.runs[0]?.results[0]?.ruleId).toBe("eval-usage");
+  });
+
+  it("GET /:id/sarif includes suppressed findings when includeSuppressed=true", async () => {
+    const findings = [
+      {
+        id: "f-fp",
+        category: "sast",
+        severity: "medium",
+        ruleId: "cors-wildcard",
+        title: "CORS Wildcard",
+        description: "cors",
+        file: "src/api.ts",
+        line: 8,
+        snippet: "origin: '*'",
+        remediation: "Restrict origin",
+        fingerprint: "fp-suppressed",
+      },
+    ];
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [{ id: "scan-1", repoId: "repo-1", repoFullName: "owner/repo" }],
+        findings,
+      ],
+    });
+
+    const res = await app.request(
+      "/api/scans/scan-1/sarif?includeSuppressed=true"
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      runs: { results: { ruleId: string }[] }[];
+    };
+    expect(body.runs[0]?.results).toHaveLength(1);
+  });
+
+  it("GET /:id/stream returns 404 when the scan does not exist", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/scans/missing/stream");
+
+    expect(res.status).toBe(404);
+  });
+
+  it("GET /:id/stream emits snapshot and closes immediately for terminal scans", async () => {
+    const finishedAt = new Date("2026-12-21T12:00:00Z");
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          {
+            id: "scan-done",
+            status: "done",
+            commitSha: "abc1234",
+            progress: [
+              { key: "deps", label: "Deps", status: "done", detail: null },
+            ],
+            summary: { total: 0 },
+            error: null,
+            startedAt: new Date("2026-12-21T11:59:00Z"),
+            finishedAt,
+          },
+        ],
+      ],
+    });
+
+    const res = await app.request("/api/scans/scan-done/stream");
+    const text = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    expect(text).toContain("event: snapshot");
+    expect(text).toContain('"status":"done"');
+  });
+
+  it("GET /:id/stream streams live progress updates and closes on terminal event", async () => {
+    const { emitScanUpdate } = await import("@server/services/scanner/events");
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          {
+            id: "scan-live",
+            status: "running",
+            commitSha: null,
+            progress: [],
+            summary: null,
+            error: null,
+            startedAt: null,
+            finishedAt: null,
+          },
+        ],
+      ],
+    });
+
+    const res = await app.request("/api/scans/scan-live/stream");
+    expect(res.status).toBe(200);
+    const reader = res.body?.getReader();
+    expect(reader).toBeDefined();
+
+    const decoder = new TextDecoder();
+    let collected = "";
+    const first = await reader?.read();
+    collected += decoder.decode(first?.value, { stream: true });
+    expect(collected).toContain("event: snapshot");
+
+    emitScanUpdate("scan-live", {
+      status: "running",
+      progress: [
+        {
+          key: "scan_code",
+          label: "Scanning...",
+          status: "running",
+          detail: null,
+        },
+      ],
+    });
+    emitScanUpdate("scan-live", {
+      status: "done",
+      summary: {
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0,
+        total: 0,
+        filesScanned: 1,
+        llmEnriched: false,
+      },
+      finishedAt: "2026-12-21T12:05:00.000Z",
+    });
+
+    while (true) {
+      const chunk = await reader?.read();
+      if (!chunk || chunk.done) {
+        break;
+      }
+      collected += decoder.decode(chunk.value, { stream: true });
+    }
+
+    expect(collected).toContain("event: progress");
+    expect(collected).toContain('"status":"done"');
+  });
+
+  it("GET /:id/stream unsubscribes cleanly when client aborts", async () => {
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          {
+            id: "scan-abort",
+            status: "queued",
+            commitSha: null,
+            progress: [],
+            summary: null,
+            error: null,
+            startedAt: null,
+            finishedAt: null,
+          },
+        ],
+      ],
+    });
+
+    const ac = new AbortController();
+    const res = await app.request("/api/scans/scan-abort/stream", {
+      signal: ac.signal,
+    });
+    const reader = res.body?.getReader();
+    await reader?.read();
+    ac.abort();
+    await reader?.cancel();
+    expect(res.status).toBe(200);
+  });
+
+  it("GET /:id/stream emits periodic ping heartbeats and handles duplicate finish safely", async () => {
+    vi.useFakeTimers();
+    try {
+      const { emitScanUpdate } = await import(
+        "@server/services/scanner/events"
+      );
+      dbHolder.db = createDbMock({
+        selectResults: [
+          [
+            {
+              id: "scan-ping",
+              status: "running",
+              commitSha: null,
+              progress: [],
+              summary: null,
+              error: null,
+              startedAt: null,
+              finishedAt: null,
+            },
+          ],
+        ],
+      });
+
+      const ac = new AbortController();
+      const res = await app.request("/api/scans/scan-ping/stream", {
+        signal: ac.signal,
+      });
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let text = decoder.decode((await reader?.read())?.value, {
+        stream: true,
+      });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      text += decoder.decode((await reader?.read())?.value, { stream: true });
+      expect(text).toContain("event: ping");
+
+      emitScanUpdate("scan-ping", { status: "done" });
+      await vi.advanceTimersByTimeAsync(0);
+      ac.abort();
+      await reader?.cancel();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

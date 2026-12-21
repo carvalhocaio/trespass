@@ -1,9 +1,6 @@
-import {
-  parseNpmDeps,
-  parsePythonDeps,
-} from "@server/services/scanner/deps-auditor";
-import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
-import { scanFileForSecrets } from "@server/services/scanner/secrets-detector";
+import { parseNpmDeps, parsePythonDeps } from "@trespass/scanner/deps";
+import { scanFileForPatterns } from "@trespass/scanner/sast";
+import { scanFileForSecrets } from "@trespass/scanner/secrets";
 import { describe, expect, it } from "vitest";
 
 /**

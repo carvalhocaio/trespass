@@ -1,0 +1,58 @@
+{
+  "name": "@trespass/scanner",
+  "type": "module",
+  "version": "1.17.4",
+  "exports": {
+    "./ai-security": {
+      "default": "./src/ai-security.ts"
+    },
+    "./cvss": {
+      "default": "./src/cvss.ts"
+    },
+    "./deps": {
+      "default": "./src/deps-auditor.ts"
+    },
+    "./directory": {
+      "default": "./src/scan-directory.ts"
+    },
+    "./file-filter": {
+      "default": "./src/file-filter.ts"
+    },
+    "./fingerprint": {
+      "default": "./src/fingerprint.ts"
+    },
+    "./limits": {
+      "default": "./src/limits.ts"
+    },
+    "./lockfiles": {
+      "default": "./src/lockfile-parsers.ts"
+    },
+    "./repo-config": {
+      "default": "./src/repo-config.ts"
+    },
+    "./sarif": {
+      "default": "./src/sarif.ts"
+    },
+    "./sast": {
+      "default": "./src/sast-patterns.ts"
+    },
+    "./secrets": {
+      "default": "./src/secrets-detector.ts"
+    },
+    "./test-file": {
+      "default": "./src/test-file.ts"
+    }
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@trespass/config": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "catalog:",
+    "vitest": "^3.2.4"
+  }
+}

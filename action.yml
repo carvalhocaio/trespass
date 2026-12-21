@@ -1,0 +1,124 @@
+name: "Trespass Security Scan"
+description: "Scan a repository for hardcoded secrets, SAST anti-patterns, AI/MCP risks, and OSV CVEs with SARIF 2.1.0 output."
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  path:
+    description: "Directory to scan"
+    required: false
+    default: "."
+  fail-on:
+    description: "Fail the step when findings meet or exceed this severity (critical, high, medium, low, info, none)"
+    required: false
+    default: "high"
+  min-severity:
+    description: "Override .trespass.yml min_severity (critical, high, medium, low, info)"
+    required: false
+    default: ""
+  skip-osv:
+    description: "Skip OSV.dev dependency vulnerability queries"
+    required: false
+    default: "false"
+  sarif-file:
+    description: "Output SARIF 2.1.0 file path"
+    required: false
+    default: "trespass.sarif"
+  upload-sarif:
+    description: "Upload SARIF report to GitHub Code Scanning"
+    required: false
+    default: "true"
+
+outputs:
+  sarif-file:
+    description: "Path to the generated SARIF report"
+    value: ${{ steps.scan.outputs.sarif-file }}
+  total:
+    description: "Total findings count"
+    value: ${{ steps.scan.outputs.total }}
+  critical:
+    description: "Critical findings count"
+    value: ${{ steps.scan.outputs.critical }}
+  high:
+    description: "High findings count"
+    value: ${{ steps.scan.outputs.high }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 11
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Build Trespass CLI
+      shell: bash
+      run: |
+        cd "${{ github.action_path }}"
+        pnpm install --frozen-lockfile --ignore-scripts
+        pnpm --filter @trespass/cli build
+
+    - name: Run Trespass scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
+        INPUT_SKIP_OSV: ${{ inputs.skip-osv }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+      run: |
+        ARGS=(scan "$INPUT_PATH" --format sarif --output "$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON" --no-color)
+        if [ -n "$INPUT_MIN_SEVERITY" ]; then
+          ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
+        fi
+        if [ "$INPUT_SKIP_OSV" = "true" ]; then
+          ARGS+=(--no-osv)
+        fi
+
+        set +e
+        node "${{ github.action_path }}/packages/cli/dist/bin.mjs" "${ARGS[@]}"
+        SCAN_EXIT=$?
+        set -e
+
+        COUNTS=$(node -e '
+          const fs = require("node:fs");
+          const log = JSON.parse(fs.readFileSync(process.env.INPUT_SARIF_FILE, "utf8"));
+          const run = log.runs?.[0];
+          const rules = new Map((run?.tool?.driver?.rules ?? []).map(r => [r.id, r.properties?.["security-severity"]]));
+          const results = run?.results ?? [];
+          let critical = 0, high = 0;
+          for (const r of results) {
+            const sev = Number(rules.get(r.ruleId) ?? 0);
+            if (sev >= 9) critical++;
+            else if (sev >= 7) high++;
+          }
+          process.stdout.write(`${results.length} ${critical} ${high}`);
+        ')
+        read -r TOTAL CRITICAL HIGH <<< "$COUNTS"
+        echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
+        echo "critical=$CRITICAL" >> "$GITHUB_OUTPUT"
+        echo "high=$HIGH" >> "$GITHUB_OUTPUT"
+        echo "scan-exit=$SCAN_EXIT" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ inputs.upload-sarif == 'true' && always() && hashFiles(inputs.sarif-file) != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Enforce failure threshold
+      shell: bash
+      env:
+        SCAN_EXIT: ${{ steps.scan.outputs.scan-exit }}
+      run: |
+        if [ "$SCAN_EXIT" -ne 0 ]; then
+          exit "$SCAN_EXIT"
+        fi

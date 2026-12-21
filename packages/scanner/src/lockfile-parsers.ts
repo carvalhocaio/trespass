@@ -1,4 +1,8 @@
-import type { PackageManifest } from "@trespass/github";
+export interface PackageManifest {
+  content: string;
+  path: string;
+  type: "npm" | "python" | "go" | "cargo" | "composer";
+}
 
 export type OsvEcosystem = "npm" | "PyPI" | "Go" | "crates.io";
 export type FindingEcosystem = "npm" | "python" | "go" | "cargo";

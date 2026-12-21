@@ -7,7 +7,7 @@ import {
 } from "h3";
 import { createApp } from "server";
 
-const honoApp = createApp();
+const honoApp = createApp({ recoverScans: process.env.NODE_ENV !== "test" });
 
 /**
  * Node exposes a repeated request header as an array. Web `Request` only

@@ -20,6 +20,7 @@ import { issuesRoute } from "./routes/issues";
 import { reposRoute } from "./routes/repos";
 import { scansRoute } from "./routes/scans";
 import { secretsRoute } from "./routes/secrets";
+import { recoverInterruptedScans } from "./services/scanner/queue";
 import type { AppEnv } from "./types";
 
 // Grace period for Sentry to flush buffered events before a crash exit.
@@ -27,7 +28,13 @@ const SENTRY_FLUSH_TIMEOUT_MS = 2000;
 
 initSentry();
 
-export function createApp() {
+export function createApp(options?: { recoverScans?: boolean }) {
+  if (options?.recoverScans) {
+    recoverInterruptedScans().catch((err: unknown) => {
+      logger.error({ err }, "scan recovery failed");
+    });
+  }
+
   const app = new Hono();
 
   app.use(honoLogger());
@@ -100,7 +107,7 @@ process.on("uncaughtException", async (err) => {
 });
 
 if (process.env.SERVER_STANDALONE === "true") {
-  const app = createApp();
+  const app = createApp({ recoverScans: true });
   const port = Number(process.env.PORT ?? 3000);
   serve({ fetch: app.fetch, port }, (info) => {
     process.stdout.write(`Server running on http://localhost:${info.port}\n`);

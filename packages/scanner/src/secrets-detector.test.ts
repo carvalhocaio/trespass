@@ -1,8 +1,5 @@
-import {
-  scanFileForSecrets,
-  shannonEntropy,
-} from "@server/services/scanner/secrets-detector";
 import { describe, expect, it } from "vitest";
+import { scanFileForSecrets, shannonEntropy } from "./secrets-detector";
 
 describe("scanFileForSecrets", () => {
   it("returns null for low-entropy secret assignment and deduplicates same-line matches", () => {

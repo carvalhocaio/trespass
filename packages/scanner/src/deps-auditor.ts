@@ -1,4 +1,3 @@
-import type { PackageManifest } from "@trespass/github";
 import {
   parseCvssScore,
   parseTextSeverity,
@@ -8,6 +7,7 @@ import {
 import {
   extractDependenciesFromManifests,
   type FindingEcosystem,
+  type PackageManifest,
   type ParsedDependency,
   parsePackageJsonDeps,
   parseRequirementsTxtDeps,

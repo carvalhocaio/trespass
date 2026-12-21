@@ -7,6 +7,7 @@ import {
   Clock,
   Code2,
   Copy,
+  Download,
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
@@ -36,6 +37,7 @@ const { apiFetch } = useApi();
 
 const POLL_INTERVAL_MS = 3000;
 const ELAPSED_TICK_MS = 1000;
+const SARIF_SLUG_RE = /[^A-Za-z0-9._-]+/g;
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
 type Category = IssueFinding["category"];
@@ -135,6 +137,34 @@ const queryFilter = ref("");
 
 const triageSavingId = ref<string | null>(null);
 const triageNotes = ref<Record<string, string>>({});
+const exportingSarif = ref(false);
+
+async function exportSarif(): Promise<void> {
+  if (!scan.value || exportingSarif.value) {
+    return;
+  }
+  exportingSarif.value = true;
+  try {
+    const sarif = await apiFetch<unknown>(`/api/scans/${scan.value.id}/sarif`);
+    const blob = new Blob([JSON.stringify(sarif, null, 2)], {
+      type: "application/sarif+json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug = scan.value.repo.fullName.replace(SARIF_SLUG_RE, "-");
+    link.href = url;
+    link.download = `trespass-${slug}-${scan.value.id}.sarif`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success("SARIF 2.1.0 exported");
+  } catch (err) {
+    toast.error(readApiErrorMessage(err, "Failed to export SARIF"));
+  } finally {
+    exportingSarif.value = false;
+  }
+}
 
 let tickInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -187,6 +217,46 @@ const polling = useScanPolling({
   },
 });
 
+const stream = useScanStream({
+  onUpdate(payload) {
+    if (!scan.value) {
+      return;
+    }
+    scan.value = {
+      ...scan.value,
+      status: payload.status,
+      commitSha:
+        payload.commitSha === undefined
+          ? scan.value.commitSha
+          : payload.commitSha,
+      progress:
+        payload.progress === undefined ? scan.value.progress : payload.progress,
+      summary:
+        payload.summary === undefined ? scan.value.summary : payload.summary,
+      error: payload.error === undefined ? scan.value.error : payload.error,
+      startedAt:
+        payload.startedAt === undefined
+          ? scan.value.startedAt
+          : payload.startedAt,
+      finishedAt:
+        payload.finishedAt === undefined
+          ? scan.value.finishedAt
+          : payload.finishedAt,
+    };
+  },
+  async onComplete() {
+    await loadScan();
+    if (scan.value) {
+      notifyScanFinished(scan.value);
+    }
+  },
+  onFallback() {
+    if (scan.value && !isFinished(scan.value.status)) {
+      polling.start();
+    }
+  },
+});
+
 onMounted(async () => {
   tickInterval = setInterval(() => {
     now.value = Date.now();
@@ -194,8 +264,8 @@ onMounted(async () => {
 
   try {
     const finished = await loadScan();
-    if (!finished) {
-      polling.start();
+    if (!finished && scan.value) {
+      stream.start(scan.value.id);
       await notif.requestPermission();
     }
   } catch {
@@ -208,6 +278,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  stream.stop();
   polling.stop();
   if (tickInterval) {
     clearInterval(tickInterval);
@@ -621,6 +692,17 @@ function elapsed(
               <Play class="h-3.5 w-3.5" />
               {{ rescanning ? "Starting..." : "Re-scan" }}
             </Button>
+            <Button
+              v-if="scan.status === 'done'"
+              variant="outline"
+              size="sm"
+              class="rounded-sm border-border font-mono text-xs gap-1.5 flex-1 justify-center sm:flex-none"
+              :disabled="exportingSarif"
+              @click="exportSarif"
+            >
+              <Download class="h-3.5 w-3.5" />
+              {{ exportingSarif ? "Exporting..." : "SARIF" }}
+            </Button>
             <a
               v-if="scan.repo.htmlUrl"
               :href="scan.repo.htmlUrl"
@@ -655,7 +737,20 @@ function elapsed(
               />
               <span>inspection log — {{ scan.repo.fullName }}</span>
             </div>
-            <span class="tabular uppercase">{{ scan.status }}</span>
+            <div class="flex items-center gap-2">
+              <span
+                v-if="(scan.status === 'queued' || scan.status === 'running') && stream.mode.value !== 'idle'"
+                class="text-[10px] uppercase tracking-wider"
+                :class="
+                  stream.mode.value === 'live'
+                    ? 'text-primary'
+                    : 'text-muted-foreground'
+                "
+              >
+                {{ stream.mode.value }}
+              </span>
+              <span class="tabular uppercase">{{ scan.status }}</span>
+            </div>
           </div>
 
           <div class="px-4 py-3.5 space-y-2">

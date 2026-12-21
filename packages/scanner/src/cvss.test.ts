@@ -1,10 +1,10 @@
+import { describe, expect, it } from "vitest";
 import {
   calculateCvssV3BaseScore,
   parseCvssScore,
   parseTextSeverity,
   scoreToSeverity,
-} from "@server/services/scanner/cvss";
-import { describe, expect, it } from "vitest";
+} from "./cvss";
 
 describe("calculateCvssV3BaseScore", () => {
   it("computes standard CVSS v3.1 critical vector (Log4Shell 10.0)", () => {

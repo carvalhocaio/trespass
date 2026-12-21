@@ -1,5 +1,5 @@
-import { isTestFile } from "@server/services/scanner/test-file";
 import { describe, expect, it } from "vitest";
+import { isTestFile } from "./test-file";
 
 describe("isTestFile", () => {
   it.each([

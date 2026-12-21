@@ -1,4 +1,4 @@
-import { auditDependencies } from "@server/services/scanner/deps-auditor";
+import { auditDependencies } from "@trespass/scanner/deps";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**

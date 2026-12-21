@@ -220,4 +220,172 @@ describe("functional: GET /api/repos", () => {
     expect(await reopenRes.json()).toEqual({ ok: true, triage: null });
     expect(dbHolder.db.delete).toHaveBeenCalled();
   });
+
+  it("GET /posture returns zeroed posture when no completed scans exist", async () => {
+    dbHolder.db = createDbMock({ selectResults: [[]] });
+
+    const res = await app.request("/api/repos/posture");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      activeFindings: {
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0,
+        total: 0,
+      },
+      suppressedCount: 0,
+      byCategory: { secret: 0, dependency: 0, sast: 0, ai: 0, llm: 0 },
+      topRules: [],
+      recentTrend: [],
+    });
+  });
+
+  it("GET /posture aggregates active findings, suppresses triaged rows, ranks top rules, and returns trend", async () => {
+    dbHolder.db = createDbMock({
+      selectResults: [
+        [
+          { id: "scan-a", repoId: "repo-a" },
+          { id: "scan-b", repoId: "repo-b" },
+        ],
+        [
+          {
+            repoId: "repo-a",
+            category: "sast",
+            severity: "high",
+            ruleId: "eval-usage",
+            title: "Eval",
+            fingerprint: "fp-1",
+          },
+          {
+            repoId: "repo-b",
+            category: "sast",
+            severity: "critical",
+            ruleId: "eval-usage",
+            title: "Eval",
+            fingerprint: "fp-2",
+          },
+          {
+            repoId: "repo-a",
+            category: "ai",
+            severity: "high",
+            ruleId: "mcp-unpinned-npx",
+            title: "Unpinned npx",
+            fingerprint: "fp-3",
+          },
+          {
+            repoId: "repo-b",
+            category: "secret",
+            severity: "critical",
+            ruleId: "aws-access-key",
+            title: "AWS Key",
+            fingerprint: "fp-4",
+          },
+          {
+            repoId: "repo-b",
+            category: "llm",
+            severity: "medium",
+            ruleId: null,
+            title: "Missing auth check",
+            fingerprint: "fp-5",
+          },
+          {
+            repoId: "repo-a",
+            category: "dependency",
+            severity: "low",
+            ruleId: "CVE-2024-1",
+            title: "Old dep",
+            fingerprint: "fp-suppressed",
+          },
+        ],
+        [{ repoId: "repo-a", fingerprint: "fp-suppressed" }],
+        [
+          {
+            scanId: "scan-b",
+            repoFullName: "acme/b",
+            finishedAt: "2026-12-21T12:00:00Z",
+            summary: { total: 3, critical: 2, high: 0 },
+          },
+          {
+            scanId: "scan-a",
+            repoFullName: null,
+            finishedAt: "2026-12-20T12:00:00Z",
+            summary: null,
+          },
+        ],
+      ],
+    });
+
+    const res = await app.request("/api/repos/posture");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      activeFindings: {
+        critical: 2,
+        high: 2,
+        medium: 1,
+        low: 0,
+        info: 0,
+        total: 5,
+      },
+      suppressedCount: 1,
+      byCategory: {
+        secret: 1,
+        dependency: 0,
+        sast: 2,
+        ai: 1,
+        llm: 1,
+      },
+      topRules: [
+        {
+          ruleId: "eval-usage",
+          category: "sast",
+          severity: "critical",
+          count: 2,
+          repoCount: 2,
+        },
+        {
+          ruleId: "aws-access-key",
+          category: "secret",
+          severity: "critical",
+          count: 1,
+          repoCount: 1,
+        },
+        {
+          ruleId: "mcp-unpinned-npx",
+          category: "ai",
+          severity: "high",
+          count: 1,
+          repoCount: 1,
+        },
+        {
+          ruleId: "Missing auth check",
+          category: "llm",
+          severity: "medium",
+          count: 1,
+          repoCount: 1,
+        },
+      ],
+      recentTrend: [
+        {
+          scanId: "scan-a",
+          repoFullName: "unknown",
+          finishedAt: "2026-12-20T12:00:00Z",
+          total: 0,
+          critical: 0,
+          high: 0,
+        },
+        {
+          scanId: "scan-b",
+          repoFullName: "acme/b",
+          finishedAt: "2026-12-21T12:00:00Z",
+          total: 3,
+          critical: 2,
+          high: 0,
+        },
+      ],
+    });
+  });
 });

@@ -29,6 +29,18 @@ const serveSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("@hono/node-server", () => ({ serve: serveSpy }));
 
+const recoverSpies = vi.hoisted(() => ({
+  recoverInterruptedScans: vi.fn().mockResolvedValue({
+    failedRunning: 0,
+    requeued: 0,
+  }),
+}));
+
+vi.mock("@server/services/scanner/queue", () => ({
+  enqueueScan: vi.fn(),
+  recoverInterruptedScans: recoverSpies.recoverInterruptedScans,
+}));
+
 type ProcessHandler = (...args: unknown[]) => void;
 
 function captureProcessOn() {
@@ -160,6 +172,22 @@ describe("server bootstrap", () => {
     expect(serveSpy).toHaveBeenCalledWith(
       expect.objectContaining({ port: 3000 }),
       expect.any(Function)
+    );
+  });
+
+  it("logs an error when startup scan recovery rejects", async () => {
+    captureProcessOn();
+    const boom = new Error("recovery failed");
+    recoverSpies.recoverInterruptedScans.mockRejectedValueOnce(boom);
+
+    const { createApp } = await import("@server/index");
+    createApp({ recoverScans: true });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(recoverSpies.recoverInterruptedScans).toHaveBeenCalledTimes(1);
+    expect(loggerSpies.error).toHaveBeenCalledWith(
+      { err: boom },
+      "scan recovery failed"
     );
   });
 });

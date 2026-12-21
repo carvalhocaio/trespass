@@ -1,5 +1,5 @@
-import { computeFindingFingerprint } from "@server/services/scanner/fingerprint";
 import { describe, expect, it } from "vitest";
+import { computeFindingFingerprint } from "./fingerprint";
 
 const FINGERPRINT_HEX_24 = /^[0-9a-f]{24}$/;
 

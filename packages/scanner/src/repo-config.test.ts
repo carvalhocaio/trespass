@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import {
   extractInlineIgnore,
   isRepoConfigFile,
@@ -6,8 +7,7 @@ import {
   meetsMinSeverity,
   parseRepoConfig,
   shouldIgnorePath,
-} from "@server/services/scanner/repo-config";
-import { describe, expect, it } from "vitest";
+} from "./repo-config";
 
 describe("unit: repo-config", () => {
   it("detects .trespass.yml and .trespass.yaml at repo root", () => {

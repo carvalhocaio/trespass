@@ -16,27 +16,27 @@ describe("smoke: @trespass/crypto exports", () => {
 
 describe("smoke: scanner service exports", () => {
   it("secrets-detector exports scanFileForSecrets", async () => {
-    const mod = await import("@server/services/scanner/secrets-detector");
+    const mod = await import("@trespass/scanner/secrets");
     expect(typeof mod.scanFileForSecrets).toBe("function");
   });
 
   it("sast-patterns exports scanFileForPatterns", async () => {
-    const mod = await import("@server/services/scanner/sast-patterns");
+    const mod = await import("@trespass/scanner/sast");
     expect(typeof mod.scanFileForPatterns).toBe("function");
   });
 
   it("deps-auditor exports auditDependencies", async () => {
-    const mod = await import("@server/services/scanner/deps-auditor");
+    const mod = await import("@trespass/scanner/deps");
     expect(typeof mod.auditDependencies).toBe("function");
   });
 
   it("deps-auditor exports parseNpmDeps", async () => {
-    const mod = await import("@server/services/scanner/deps-auditor");
+    const mod = await import("@trespass/scanner/deps");
     expect(typeof mod.parseNpmDeps).toBe("function");
   });
 
   it("deps-auditor exports parsePythonDeps", async () => {
-    const mod = await import("@server/services/scanner/deps-auditor");
+    const mod = await import("@trespass/scanner/deps");
     expect(typeof mod.parsePythonDeps).toBe("function");
   });
 });

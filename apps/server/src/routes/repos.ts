@@ -17,7 +17,120 @@ import { resolveGitHubToken } from "../lib/github-token";
 import type { AppEnv } from "../types";
 
 const SCAN_HISTORY_LIMIT = 20;
+const RECENT_TREND_LIMIT = 10;
+const TOP_RULES_LIMIT = 5;
 const SUPPRESSED_TRIAGE_STATUSES = ["false_positive", "accepted_risk"] as const;
+
+type FindingCategory = "ai" | "dependency" | "llm" | "sast" | "secret";
+type FindingSeverity = "critical" | "high" | "info" | "low" | "medium";
+
+const SEVERITY_WEIGHT: Record<FindingSeverity, number> = {
+  critical: 5,
+  high: 4,
+  medium: 3,
+  low: 2,
+  info: 1,
+};
+
+interface PostureFindingRow {
+  category: FindingCategory;
+  fingerprint: string | null;
+  repoId: string;
+  ruleId: string | null;
+  severity: FindingSeverity;
+  title: string;
+}
+
+interface TopRuleItem {
+  category: FindingCategory;
+  count: number;
+  repoCount: number;
+  ruleId: string;
+  severity: FindingSeverity;
+}
+
+function aggregatePortfolioFindings(
+  rows: PostureFindingRow[],
+  suppressedByRepo: Map<string, Set<string>>
+) {
+  const activeFindings = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+    info: 0,
+    total: 0,
+  };
+  const byCategory: Record<FindingCategory, number> = {
+    secret: 0,
+    dependency: 0,
+    sast: 0,
+    ai: 0,
+    llm: 0,
+  };
+  const ruleBuckets = new Map<
+    string,
+    {
+      category: FindingCategory;
+      count: number;
+      repos: Set<string>;
+      severity: FindingSeverity;
+    }
+  >();
+  let suppressedCount = 0;
+
+  for (const row of rows) {
+    if (
+      row.fingerprint &&
+      suppressedByRepo.get(row.repoId)?.has(row.fingerprint)
+    ) {
+      suppressedCount++;
+      continue;
+    }
+    activeFindings.total++;
+    activeFindings[row.severity]++;
+    byCategory[row.category]++;
+
+    const key = row.ruleId || row.title;
+    const existing = ruleBuckets.get(key);
+    if (existing) {
+      existing.count++;
+      existing.repos.add(row.repoId);
+      if (SEVERITY_WEIGHT[row.severity] > SEVERITY_WEIGHT[existing.severity]) {
+        existing.severity = row.severity;
+      }
+    } else {
+      ruleBuckets.set(key, {
+        category: row.category,
+        count: 1,
+        repos: new Set([row.repoId]),
+        severity: row.severity,
+      });
+    }
+  }
+
+  const topRules: TopRuleItem[] = [...ruleBuckets.entries()]
+    .map(([ruleId, meta]) => ({
+      ruleId,
+      category: meta.category,
+      severity: meta.severity,
+      count: meta.count,
+      repoCount: meta.repos.size,
+    }))
+    .sort((a, b) => {
+      if (b.count !== a.count) {
+        return b.count - a.count;
+      }
+      const sevDiff = SEVERITY_WEIGHT[b.severity] - SEVERITY_WEIGHT[a.severity];
+      if (sevDiff !== 0) {
+        return sevDiff;
+      }
+      return a.ruleId.localeCompare(b.ruleId);
+    })
+    .slice(0, TOP_RULES_LIMIT);
+
+  return { activeFindings, suppressedCount, byCategory, topRules };
+}
 
 const triageBodySchema = z.object({
   fingerprint: z.string().min(1).max(64),
@@ -188,6 +301,100 @@ export const reposRoute = new Hono<AppEnv>()
     });
 
     return c.json(result);
+  })
+  // GET /api/repos/posture — aggregated portfolio telemetry across latest scans
+  .get("/posture", async (c) => {
+    const user = c.get("user");
+    const db = createDb();
+
+    const latestDoneScans = await db
+      .selectDistinctOn([scan.repoId], {
+        id: scan.id,
+        repoId: scan.repoId,
+      })
+      .from(scan)
+      .where(and(eq(scan.userId, user.id), eq(scan.status, "done")))
+      .orderBy(scan.repoId, desc(scan.createdAt));
+
+    if (latestDoneScans.length === 0) {
+      return c.json({
+        activeFindings: {
+          critical: 0,
+          high: 0,
+          medium: 0,
+          low: 0,
+          info: 0,
+          total: 0,
+        },
+        suppressedCount: 0,
+        byCategory: { secret: 0, dependency: 0, sast: 0, ai: 0, llm: 0 },
+        topRules: [],
+        recentTrend: [],
+      });
+    }
+
+    const scanIds = latestDoneScans.map((s) => s.id);
+    const repoIds = latestDoneScans.map((s) => s.repoId);
+
+    const [rows, triages, recentScans] = await Promise.all([
+      db
+        .select({
+          repoId: finding.repoId,
+          category: finding.category,
+          severity: finding.severity,
+          ruleId: finding.ruleId,
+          title: finding.title,
+          fingerprint: finding.fingerprint,
+        })
+        .from(finding)
+        .where(
+          and(eq(finding.userId, user.id), inArray(finding.scanId, scanIds))
+        ),
+      db
+        .select({
+          repoId: findingTriage.repoId,
+          fingerprint: findingTriage.fingerprint,
+        })
+        .from(findingTriage)
+        .where(
+          and(
+            eq(findingTriage.userId, user.id),
+            inArray(findingTriage.repoId, repoIds),
+            inArray(findingTriage.status, [...SUPPRESSED_TRIAGE_STATUSES])
+          )
+        ),
+      db
+        .select({
+          scanId: scan.id,
+          repoFullName: repository.fullName,
+          finishedAt: scan.finishedAt,
+          summary: scan.summary,
+        })
+        .from(scan)
+        .leftJoin(repository, eq(scan.repoId, repository.id))
+        .where(and(eq(scan.userId, user.id), eq(scan.status, "done")))
+        .orderBy(desc(scan.finishedAt))
+        .limit(RECENT_TREND_LIMIT),
+    ]);
+
+    const suppressedByRepo = new Map<string, Set<string>>();
+    for (const t of triages) {
+      const set = suppressedByRepo.get(t.repoId) ?? new Set<string>();
+      set.add(t.fingerprint);
+      suppressedByRepo.set(t.repoId, set);
+    }
+
+    const aggregated = aggregatePortfolioFindings(rows, suppressedByRepo);
+    const recentTrend = recentScans.reverse().map((r) => ({
+      scanId: r.scanId,
+      repoFullName: r.repoFullName ?? "unknown",
+      finishedAt: r.finishedAt,
+      total: r.summary?.total ?? 0,
+      critical: r.summary?.critical ?? 0,
+      high: r.summary?.high ?? 0,
+    }));
+
+    return c.json({ ...aggregated, recentTrend });
   })
   // GET /api/repos/:id/scans — scan history for one repository
   .get("/:id/scans", async (c) => {

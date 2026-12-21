@@ -15,17 +15,11 @@ import {
   ArchiveLimitError,
   type ExtractTarResult,
 } from "@trespass/github/tar";
-import { and, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
-
-import { logger } from "../../lib/logger";
-import { toRedactedMessage } from "../../lib/redact";
-import { scanFileForAiSecurity } from "./ai-security";
-import { auditDependencies } from "./deps-auditor";
-import { computeFindingFingerprint } from "./fingerprint";
-import type { LlmConfig, StaticFindingContext } from "./llm-reviewer";
-import { reviewFileWithLlm } from "./llm-reviewer";
-import { extractDependenciesFromManifests } from "./lockfile-parsers";
+import { scanFileForAiSecurity } from "@trespass/scanner/ai-security";
+import { auditDependencies } from "@trespass/scanner/deps";
+import { isSkippedPath, shouldScanFile } from "@trespass/scanner/file-filter";
+import { computeFindingFingerprint } from "@trespass/scanner/fingerprint";
+import { extractDependenciesFromManifests } from "@trespass/scanner/lockfiles";
 import {
   DEFAULT_REPO_CONFIG,
   extractInlineIgnore,
@@ -35,57 +29,17 @@ import {
   parseRepoConfig,
   type RepoScanConfig,
   shouldIgnorePath,
-} from "./repo-config";
-import { scanFileForPatterns } from "./sast-patterns";
-import { scanFileForSecrets } from "./secrets-detector";
+} from "@trespass/scanner/repo-config";
+import { scanFileForPatterns } from "@trespass/scanner/sast";
+import { scanFileForSecrets } from "@trespass/scanner/secrets";
+import { and, eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 
-const SCANNABLE_EXTENSIONS = new Set([
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "py",
-  "go",
-  "rb",
-  "php",
-  "java",
-  "env",
-  "yaml",
-  "yml",
-  "json",
-  "toml",
-  "sh",
-  "bash",
-]);
-
-const SKIP_PATH_PATTERNS = [
-  /node_modules\//,
-  /\.git\//,
-  /dist\//,
-  /build\//,
-  /\.next\//,
-  /\.nuxt\//,
-  /coverage\//,
-  /\.cache\//,
-  /vendor\//,
-  /__pycache__\//,
-  /\.venv\//,
-  /venv\//,
-];
-
-function isSkippedPath(path: string): boolean {
-  return SKIP_PATH_PATTERNS.some((p) => p.test(path));
-}
-
-function shouldScan(path: string): boolean {
-  if (isRepoConfigFile(path) || isSkippedPath(path)) {
-    return false;
-  }
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return SCANNABLE_EXTENSIONS.has(ext);
-}
+import { logger } from "../../lib/logger";
+import { toRedactedMessage } from "../../lib/redact";
+import { emitScanUpdate } from "./events";
+import type { LlmConfig, StaticFindingContext } from "./llm-reviewer";
+import { reviewFileWithLlm } from "./llm-reviewer";
 
 function shouldExtractFromArchive(path: string): boolean {
   if (isRepoConfigFile(path)) {
@@ -94,7 +48,7 @@ function shouldExtractFromArchive(path: string): boolean {
   if (isSkippedPath(path)) {
     return false;
   }
-  return shouldScan(path) || detectManifestType(path) !== null;
+  return shouldScanFile(path) || detectManifestType(path) !== null;
 }
 
 const LLM_PRIORITY_PATTERNS = [
@@ -171,6 +125,7 @@ async function pushProgress(
 ): Promise<ProgressStep[]> {
   const next = [...current, step];
   await db.update(scan).set({ progress: next }).where(eq(scan.id, scanId));
+  emitScanUpdate(scanId, { status: "running", progress: next });
   return next;
 }
 
@@ -184,6 +139,7 @@ async function updateLastProgress(
     i === current.length - 1 ? { ...s, ...patch } : s
   );
   await db.update(scan).set({ progress: next }).where(eq(scan.id, scanId));
+  emitScanUpdate(scanId, { status: "running", progress: next });
   return next;
 }
 
@@ -631,7 +587,7 @@ async function phaseTreeCodeScan(
   const scannableFiles = tree.filter(
     (e) =>
       e.type === "blob" &&
-      shouldScan(e.path) &&
+      shouldScanFile(e.path) &&
       !shouldIgnorePath(e.path, repoConfig)
   );
   let s = await pushProgress(db, input.scanId, steps, {
@@ -749,7 +705,7 @@ function partitionArchiveFiles(archive: ExtractTarResult): {
         content: file.content,
       });
     }
-    if (shouldScan(file.path)) {
+    if (shouldScanFile(file.path)) {
       codeFiles.push(file);
     }
   }
@@ -809,16 +765,23 @@ async function recordRepoConfigStep(
 
 export async function runScan(input: ScanInput): Promise<void> {
   const db = createDb();
+  const startedAt = new Date();
 
   await db
     .update(scan)
     .set({
       status: "running",
-      startedAt: new Date(),
+      startedAt,
       progress: [],
       branch: input.defaultBranch,
     })
     .where(eq(scan.id, input.scanId));
+
+  emitScanUpdate(input.scanId, {
+    status: "running",
+    progress: [],
+    startedAt: startedAt.toISOString(),
+  });
 
   try {
     const octokit = createOctokit(input.pat);
@@ -829,6 +792,10 @@ export async function runScan(input: ScanInput): Promise<void> {
         .update(scan)
         .set({ commitSha: archive.commitSha })
         .where(eq(scan.id, input.scanId));
+      emitScanUpdate(input.scanId, {
+        status: "running",
+        commitSha: archive.commitSha,
+      });
     }
 
     let steps: ProgressStep[] = [];
@@ -959,18 +926,30 @@ export async function runScan(input: ScanInput): Promise<void> {
       summary[f.severity]++;
     }
 
+    const finishedAt = new Date();
     await db
       .update(scan)
-      .set({ status: "done", finishedAt: new Date(), summary })
+      .set({ status: "done", finishedAt, summary })
       .where(and(eq(scan.id, input.scanId), eq(scan.status, "running")));
+    emitScanUpdate(input.scanId, {
+      status: "done",
+      summary,
+      finishedAt: finishedAt.toISOString(),
+    });
   } catch (err) {
     if (err instanceof ScanCancelledError) {
       return;
     }
     const message = toRedactedMessage(err);
+    const finishedAt = new Date();
     await db
       .update(scan)
-      .set({ status: "error", finishedAt: new Date(), error: message })
+      .set({ status: "error", finishedAt, error: message })
       .where(and(eq(scan.id, input.scanId), eq(scan.status, "running")));
+    emitScanUpdate(input.scanId, {
+      status: "error",
+      error: message,
+      finishedAt: finishedAt.toISOString(),
+    });
   }
 }

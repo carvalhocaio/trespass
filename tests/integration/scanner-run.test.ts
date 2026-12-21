@@ -1,9 +1,5 @@
 import { runScan } from "@server/services/scanner";
-import { scanFileForAiSecurity } from "@server/services/scanner/ai-security";
-import { auditDependencies } from "@server/services/scanner/deps-auditor";
 import { reviewFileWithLlm } from "@server/services/scanner/llm-reviewer";
-import { scanFileForPatterns } from "@server/services/scanner/sast-patterns";
-import { scanFileForSecrets } from "@server/services/scanner/secrets-detector";
 import {
   createOctokit,
   detectManifestType,
@@ -14,6 +10,10 @@ import {
   getPackageManifests,
 } from "@trespass/github";
 import { ArchiveLimitError } from "@trespass/github/tar";
+import { scanFileForAiSecurity } from "@trespass/scanner/ai-security";
+import { auditDependencies } from "@trespass/scanner/deps";
+import { scanFileForPatterns } from "@trespass/scanner/sast";
+import { scanFileForSecrets } from "@trespass/scanner/secrets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createScannerDbMock,
@@ -71,11 +71,11 @@ vi.mock("@trespass/github/tar", () => ({
   ArchiveLimitError: MockArchiveLimitError,
 }));
 
-vi.mock("@server/services/scanner/ai-security", () => ({
+vi.mock("@trespass/scanner/ai-security", () => ({
   scanFileForAiSecurity: vi.fn(),
 }));
 
-vi.mock("@server/services/scanner/deps-auditor", () => ({
+vi.mock("@trespass/scanner/deps", () => ({
   auditDependencies: vi.fn(),
 }));
 
@@ -83,11 +83,11 @@ vi.mock("@server/services/scanner/llm-reviewer", () => ({
   reviewFileWithLlm: vi.fn(),
 }));
 
-vi.mock("@server/services/scanner/sast-patterns", () => ({
+vi.mock("@trespass/scanner/sast", () => ({
   scanFileForPatterns: vi.fn(),
 }));
 
-vi.mock("@server/services/scanner/secrets-detector", () => ({
+vi.mock("@trespass/scanner/secrets", () => ({
   scanFileForSecrets: vi.fn(),
 }));
 

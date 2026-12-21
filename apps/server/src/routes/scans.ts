@@ -8,22 +8,31 @@ import {
   userSecret,
 } from "@trespass/db/schema/app";
 import { env } from "@trespass/env/server";
+import { toSarifLog } from "@trespass/scanner/sarif";
 import { and, desc, eq, lt, ne, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { resolveGitHubToken } from "../lib/github-token";
-import { logger } from "../lib/logger";
-import { toRedactedMessage } from "../lib/redact";
-import { runScan } from "../services/scanner/index";
+import {
+  emitScanUpdate,
+  isTerminalScanStatus,
+  subscribeScanUpdates,
+} from "../services/scanner/events";
+import { enqueueScan } from "../services/scanner/queue";
 import {
   enforceScanCreationQuota,
   ScanQuotaExceededError,
 } from "../services/scanner/quota";
 import type { AppEnv } from "../types";
 
+export const SSE_HEARTBEAT_MS = 15_000;
+
 const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
+
+const SCAN_SLUG_RE = /[^A-Za-z0-9._-]+/g;
 
 const createScanSchema = z.object({
   repoId: z.string().min(1),
@@ -247,6 +256,151 @@ export const scansRoute = new Hono<AppEnv>()
 
     return c.json({ scan: row, findings: enrichedFindings, diff });
   })
+  // GET /api/scans/:id/sarif — export scan findings as SARIF 2.1.0
+  .get("/:id/sarif", async (c) => {
+    const user = c.get("user");
+    const scanId = c.req.param("id");
+    const includeSuppressed = c.req.query("includeSuppressed") === "true";
+    const db = createDb();
+
+    const [row] = await db
+      .select({
+        id: scan.id,
+        repoId: scan.repoId,
+        repoFullName: repository.fullName,
+      })
+      .from(scan)
+      .leftJoin(repository, eq(scan.repoId, repository.id))
+      .where(and(eq(scan.id, scanId), eq(scan.userId, user.id)))
+      .limit(1);
+
+    if (!row) {
+      throw new HTTPException(404, { message: "Scan not found" });
+    }
+
+    const findings = await db
+      .select()
+      .from(finding)
+      .where(eq(finding.scanId, scanId))
+      .orderBy(finding.severity, finding.file);
+
+    let exportFindings = findings;
+    if (!includeSuppressed && row.repoId) {
+      const triages = await db
+        .select({
+          fingerprint: findingTriage.fingerprint,
+          status: findingTriage.status,
+        })
+        .from(findingTriage)
+        .where(
+          and(
+            eq(findingTriage.userId, user.id),
+            eq(findingTriage.repoId, row.repoId)
+          )
+        );
+      const suppressed = new Set(
+        triages
+          .filter(
+            (t) => t.status === "false_positive" || t.status === "accepted_risk"
+          )
+          .map((t) => t.fingerprint)
+      );
+      exportFindings = findings.filter(
+        (f) => !(f.fingerprint && suppressed.has(f.fingerprint))
+      );
+    }
+
+    const sarif = toSarifLog(exportFindings);
+    const repoSlug = (row.repoFullName ?? "scan").replace(SCAN_SLUG_RE, "-");
+    const safeScanId = row.id.replace(SCAN_SLUG_RE, "-");
+    c.header("Content-Type", "application/sarif+json; charset=utf-8");
+    c.header(
+      "Content-Disposition",
+      `attachment; filename="trespass-${repoSlug}-${safeScanId}.sarif"`
+    );
+    return c.body(JSON.stringify(sarif, null, 2));
+  })
+  // GET /api/scans/:id/stream — Server-Sent Events stream for live scan updates
+  .get("/:id/stream", async (c) => {
+    const user = c.get("user");
+    const scanId = c.req.param("id");
+    const db = createDb();
+
+    const [row] = await db
+      .select({
+        id: scan.id,
+        status: scan.status,
+        commitSha: scan.commitSha,
+        progress: scan.progress,
+        summary: scan.summary,
+        error: scan.error,
+        startedAt: scan.startedAt,
+        finishedAt: scan.finishedAt,
+      })
+      .from(scan)
+      .where(and(eq(scan.id, scanId), eq(scan.userId, user.id)))
+      .limit(1);
+
+    if (!row) {
+      throw new HTTPException(404, { message: "Scan not found" });
+    }
+
+    return streamSSE(c, async (stream) => {
+      await stream.writeSSE({
+        event: "snapshot",
+        data: JSON.stringify({
+          status: row.status,
+          commitSha: row.commitSha,
+          progress: row.progress ?? [],
+          summary: row.summary,
+          error: row.error,
+          startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+          finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+        }),
+      });
+
+      if (isTerminalScanStatus(row.status)) {
+        return;
+      }
+
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let heartbeat: ReturnType<typeof setInterval> | null = null;
+        let unsubscribe: (() => void) | null = null;
+
+        const finish = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (heartbeat) {
+            clearInterval(heartbeat);
+            heartbeat = null;
+          }
+          unsubscribe?.();
+          resolve();
+        };
+
+        unsubscribe = subscribeScanUpdates(scanId, (ev) => {
+          stream
+            .writeSSE({ event: "progress", data: JSON.stringify(ev) })
+            .then(() => {
+              if (isTerminalScanStatus(ev.status)) {
+                finish();
+              }
+            })
+            .catch(finish);
+        });
+
+        heartbeat = setInterval(() => {
+          stream.writeSSE({ event: "ping", data: "{}" }).catch(finish);
+        }, SSE_HEARTBEAT_MS);
+        heartbeat.unref?.();
+
+        stream.onAbort(finish);
+      });
+    });
+  })
   // DELETE /api/scans/:id — cancel a queued or running scan
   .delete("/:id", async (c) => {
     const user = c.get("user");
@@ -289,6 +443,12 @@ export const scansRoute = new Hono<AppEnv>()
         message: "Scan is already finished and cannot be cancelled",
       });
     }
+
+    emitScanUpdate(scanId, {
+      status: "cancelled",
+      error: "Scan stopped by user",
+      finishedAt: updated.finishedAt ? updated.finishedAt.toISOString() : null,
+    });
 
     return c.json({ scan: updated });
   })
@@ -390,27 +550,8 @@ export const scansRoute = new Hono<AppEnv>()
         throw err;
       });
 
-    // Fire-and-forget — scan runs in background until completion
-    // Stuck scans are recovered in GET /:id once they exceed
-    // SCAN_STUCK_THRESHOLD_MINUTES (see STUCK_THRESHOLD_MS there).
-    const [owner, repoName] = repo.fullName.split("/") as [string, string];
-    setImmediate(() => {
-      runScan({
-        scanId,
-        repoId: repo.id,
-        userId: user.id,
-        owner,
-        repoName,
-        defaultBranch: repo.defaultBranch,
-        pat,
-        llmConfig,
-      }).catch((err: unknown) => {
-        logger.error(
-          { scanId, repoId: repo.id, reason: toRedactedMessage(err) },
-          "background scan failed"
-        );
-      });
-    });
+    // Enqueue onto the durable Postgres-backed worker queue
+    enqueueScan(scanId, { pat, llmConfig });
 
     return c.json({ scan: newScan }, 201);
   });

@@ -1,6 +1,6 @@
+import { isTestFile } from "@trespass/scanner/test-file";
 import { z } from "zod";
 import { logger } from "../../lib/logger";
-import { isTestFile } from "./test-file";
 
 export interface LlmConfig {
   apiKey: string;

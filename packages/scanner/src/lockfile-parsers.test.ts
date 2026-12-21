@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import {
   extractDependenciesFromManifests,
   parseGoMod,
@@ -8,8 +9,7 @@ import {
   parseRequirementsTxtDeps,
   parseTomlPackageBlocks,
   parseYarnLock,
-} from "@server/services/scanner/lockfile-parsers";
-import { describe, expect, it } from "vitest";
+} from "./lockfile-parsers";
 
 describe("npm lockfile parsers", () => {
   it("parses package-lock.json v2/v3 packages and skips links/root", () => {
