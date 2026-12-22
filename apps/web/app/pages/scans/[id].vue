@@ -268,7 +268,9 @@ onMounted(async () => {
     const finished = await loadScan();
     if (!finished && scan.value) {
       stream.start(scan.value.id);
-      await notif.requestPermission();
+      // Not awaited: the browser prompt stays pending until the user answers,
+      // and awaiting it here kept the page stuck on its loading skeleton.
+      notif.requestPermission().catch(() => undefined);
     }
   } catch {
     toast.error("Failed to load scan");
