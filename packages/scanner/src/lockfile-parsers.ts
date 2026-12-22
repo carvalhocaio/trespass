@@ -379,15 +379,29 @@ const NPM_LOCKFILES = new Set([
 ]);
 const PY_LOCKFILES = new Set(["uv.lock", "poetry.lock"]);
 
-function hasDirLockfile(
+function hasAncestorLockfile(
   manifests: PackageManifest[],
   dir: string,
   lockNames: Set<string>
 ): boolean {
-  return manifests.some(
-    (m) =>
-      manifestDir(m.path) === dir && lockNames.has(manifestBasename(m.path))
-  );
+  let current: string | null = dir;
+  while (current !== null) {
+    if (
+      manifests.some(
+        (m) =>
+          manifestDir(m.path) === current &&
+          lockNames.has(manifestBasename(m.path))
+      )
+    ) {
+      return true;
+    }
+    if (current === "") {
+      break;
+    }
+    const slashIdx = current.lastIndexOf("/");
+    current = slashIdx === -1 ? "" : current.slice(0, slashIdx);
+  }
+  return false;
 }
 
 /**
@@ -407,13 +421,13 @@ export function extractDependenciesFromManifests(
 
     if (
       base === "package.json" &&
-      hasDirLockfile(manifests, dir, NPM_LOCKFILES)
+      hasAncestorLockfile(manifests, dir, NPM_LOCKFILES)
     ) {
       continue;
     }
     if (
       base === "pyproject.toml" &&
-      hasDirLockfile(manifests, dir, PY_LOCKFILES)
+      hasAncestorLockfile(manifests, dir, PY_LOCKFILES)
     ) {
       continue;
     }

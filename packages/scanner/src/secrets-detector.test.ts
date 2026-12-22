@@ -233,6 +233,16 @@ describe("scanFileForSecrets", () => {
       ])
     );
   });
+
+  it("ignores Vue/HTML prop bindings like :contains-secret or data-secret attributes", () => {
+    const template = [
+      '<PublishIssueDialog :contains-secret="issueRevealsSecret" />',
+      '<div data-secret="publicFlagName" data-password="fieldLabel" />',
+    ].join("\n");
+    expect(
+      scanFileForSecrets(template, "apps/web/app/pages/scans/[id].vue")
+    ).toEqual([]);
+  });
 });
 
 describe("shannonEntropy and contextual entropy detection", () => {

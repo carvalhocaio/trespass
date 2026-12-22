@@ -140,12 +140,18 @@ describe("scanFileForPatterns", () => {
     });
   });
 
-  it("detects debugger statements, ignores console.log, and skips debugger in tests", () => {
+  it("detects standalone debugger statements, ignores prose/strings, and skips debugger in tests", () => {
     expect(
       scanFileForPatterns(`${"console"}.log('user data:', user)`, "handler.ts")
     ).toHaveLength(0);
+    expect(
+      scanFileForPatterns(
+        `const id = "debug-${"de"}bugger";\nconst msg = "A ${"de"}bugger statement";`,
+        "rule.ts"
+      )
+    ).toHaveLength(0);
 
-    const prod = scanFileForPatterns(`${"de"}bugger;`, "handler.ts");
+    const prod = scanFileForPatterns(`  ${"de"}bugger;`, "handler.ts");
     expect(prod[0]).toMatchObject({
       ruleId: "debug-debugger",
       severity: "info",
@@ -156,9 +162,14 @@ describe("scanFileForPatterns", () => {
     ).toHaveLength(0);
   });
 
-  it("ignores commented-out code except security TODO/FIXME comments", () => {
-    const commented = `// ${"eval"}(userInput)\n# ${"md5"}(x)\n// ${"TO"}DO: fix ${"auth"} bypass`;
-    const results = scanFileForPatterns(commented, "handler.ts");
+  it("ignores commented-out code and only flags TODO/FIXME inside comments", () => {
+    const content = [
+      `// ${"eval"}(userInput)`,
+      `# ${"md5"}(x)`,
+      `"${"to"}do-fixme-${"sec"}urity": { cwe: "CWE-1059" },`,
+      `// ${"TO"}DO: fix ${"auth"} bypass`,
+    ].join("\n");
+    const results = scanFileForPatterns(content, "handler.ts");
     expect(results).toHaveLength(1);
     expect(results[0]?.ruleId).toBe("todo-fixme-security");
   });
@@ -181,6 +192,12 @@ describe("scanFileForPatterns", () => {
       scanFileForPatterns("const fn = new Function('a', body);", "dyn.ts")[0]
         ?.ruleId
     ).toBe("dynamic-function-ctor");
+    expect(
+      scanFileForPatterns(
+        `<script setup>\nconst fn = new Function('x', body);\n</script>\n<template>\n  <p>SQL interpolation, ${"eval"}() &amp; new Function()</p>\n</template>`,
+        "About.vue"
+      ).map((r) => [r.ruleId, r.line])
+    ).toEqual([["dynamic-function-ctor", 2]]);
     expect(
       scanFileForPatterns("await fetch(req.query.url);", "proxy.ts")[0]?.ruleId
     ).toBe("ssrf-user-url");

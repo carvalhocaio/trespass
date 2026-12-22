@@ -272,7 +272,6 @@ describe("extractDependenciesFromManifests", () => {
 
     expect(deps.map((d) => `${d.ecosystem}:${d.name}@${d.version}`)).toEqual([
       "npm:lodash@4.17.21",
-      "npm:zod@3.22.0",
       "PyPI:flask@3.0.2",
       "PyPI:celery@5.3.6",
       "crates.io:serde@1.0.197",
@@ -280,5 +279,36 @@ describe("extractDependenciesFromManifests", () => {
     expect(deps.find((d) => d.name === "lodash")?.manifestPath).toBe(
       "pnpm-lock.yaml"
     );
+  });
+
+  it("suppresses nested workspace package.json manifests when an ancestor lockfile exists", () => {
+    const deps = extractDependenciesFromManifests([
+      {
+        type: "npm",
+        path: "pnpm-lock.yaml",
+        content: "lockfileVersion: '9.0'\npackages:\n  hono@4.13.16:\n",
+      },
+      {
+        type: "npm",
+        path: "apps/server/package.json",
+        content: JSON.stringify({ dependencies: { hono: "^4.8.2" } }),
+      },
+      {
+        type: "npm",
+        path: "standalone/app/package.json",
+        content: JSON.stringify({ dependencies: { express: "^4.19.2" } }),
+      },
+    ]);
+
+    expect(deps.map((d) => `${d.name}@${d.version}`)).toEqual(["hono@4.13.16"]);
+    expect(
+      extractDependenciesFromManifests([
+        {
+          type: "npm",
+          path: "standalone/app/package.json",
+          content: JSON.stringify({ dependencies: { express: "^4.19.2" } }),
+        },
+      ]).map((d) => `${d.name}@${d.version}`)
+    ).toEqual(["express@4.19.2"]);
   });
 });

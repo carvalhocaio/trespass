@@ -214,7 +214,7 @@ const PATTERNS: SecretPattern[] = [
   {
     id: "generic-password",
     name: "Generic Password Assignment",
-    regex: /(?:password|passwd|pwd)\s*[=:]\s*['"][^'"]{6,}['"]/i,
+    regex: /(?<![:-])(?:password|passwd|pwd)\s*[=:]\s*['"][^'"]{6,}['"]/i,
     severity: "high",
     isGeneric: true,
     description: "Hardcoded password found in source code.",
@@ -224,7 +224,8 @@ const PATTERNS: SecretPattern[] = [
   {
     id: "generic-secret",
     name: "Generic Secret Assignment",
-    regex: /(?:secret|api_key|apikey|access_token)\s*[=:]\s*['"][^'"]{8,}['"]/i,
+    regex:
+      /(?<![:-])(?:secret|api_key|apikey|access_token)\s*[=:]\s*['"][^'"]{8,}['"]/i,
     severity: "high",
     isGeneric: true,
     description: "Hardcoded secret or API key found in source code.",

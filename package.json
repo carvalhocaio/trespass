@@ -1,6 +1,6 @@
 {
   "name": "trespass",
-  "version": "1.18.0",
+  "version": "1.18.2",
   "license": "MIT",
   "private": true,
   "workspaces": [

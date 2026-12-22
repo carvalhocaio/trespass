@@ -12,6 +12,8 @@ export interface SastMatch {
 }
 
 interface SastPattern {
+  /** Only scan pure comment lines (e.g. TODO/FIXME markers) */
+  commentOnly?: boolean;
   description: string;
   /** Restrict to Dockerfiles only */
   dockerfileOnly?: boolean;
@@ -20,19 +22,21 @@ interface SastPattern {
   id: string;
   /** Optional custom matcher instead of / in addition to regex */
   match?: (line: string, fullContent: string) => boolean;
-  /** Whether to scan pure comment lines (default false) */
-  matchComments?: boolean;
   regex: RegExp;
   remediation: string;
   severity: SastMatch["severity"];
   /** Skip in test files (e.g. debugger statements) */
   skipInTestFile?: boolean;
   title: string;
+  /** For .vue SFCs, only scan inside <script> blocks */
+  vueScriptOnly?: boolean;
 }
 
 const BACKSLASH_RE = /\\/g;
 const WORKFLOW_PATH_RE = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i;
 const CREDENTIALS_TRUE_RE = /\bcredentials\s*:\s*true\b/;
+const VUE_SCRIPT_OPEN_RE = /^\s*<script\b/i;
+const VUE_SCRIPT_CLOSE_RE = /<\/script>/i;
 const SECURITY_RANDOM_CTX_RE =
   /\b(?:token|secret|key|session|nonce|salt|otp|code|password|passwd|csrf|auth|hash|uuid|id|sig|pin)\b/i;
 
@@ -70,6 +74,7 @@ const PATTERNS: SastPattern[] = [
       "Remove eval. Use JSON.parse() for JSON, or restructure logic to avoid dynamic code execution.",
     regex: /(?<!["'`])\beval\s*\(/,
     extensions: ["ts", "js", "mjs", "cjs", "vue", "svelte"],
+    vueScriptOnly: true,
   },
   {
     id: "dynamic-function-ctor",
@@ -80,8 +85,9 @@ const PATTERNS: SastPattern[] = [
     severity: "high",
     remediation:
       "Avoid new Function(). Use static functions or safe data-driven dispatch instead.",
-    regex: /\bnew\s+Function\s*\(/,
+    regex: /(?<!["'`])\bnew\s+Function\s*\([^)]+\)/,
     extensions: ["ts", "js", "mjs", "cjs", "tsx", "jsx", "vue", "svelte"],
+    vueScriptOnly: true,
   },
   {
     id: "command-injection",
@@ -114,6 +120,7 @@ const PATTERNS: SastPattern[] = [
       "Use textContent for plain text or sanitize HTML with DOMPurify before setting innerHTML.",
     regex: /\.innerHTML\s*=/,
     extensions: ["ts", "js", "tsx", "jsx", "vue", "svelte"],
+    vueScriptOnly: true,
   },
   {
     id: "xss-vue-vhtml",
@@ -287,9 +294,10 @@ const PATTERNS: SastPattern[] = [
       "A debugger statement committed to production code pauses execution when devtools are attached.",
     severity: "info",
     remediation: "Remove debugger statements before merging to main.",
-    regex: new RegExp(`\\b${"de"}bugger\\b`),
+    regex: new RegExp(`^\\s*${"de"}bugger\\s*;?\\s*(?://.*)?$`),
     extensions: ["ts", "js", "tsx", "jsx", "vue", "svelte"],
     skipInTestFile: true,
+    vueScriptOnly: true,
   },
   {
     id: `${"to"}do-fixme-${"sec"}urity`,
@@ -306,7 +314,7 @@ const PATTERNS: SastPattern[] = [
       ].join(""),
       "i"
     ),
-    matchComments: true,
+    commentOnly: true,
   },
 ];
 
@@ -489,6 +497,7 @@ interface ScanLineContext {
   ext: string;
   hasCredentialsTrue: boolean;
   inTestFile: boolean;
+  inVueScript: boolean;
 }
 
 function shouldApplyPattern(
@@ -503,7 +512,10 @@ function shouldApplyPattern(
   if (pattern.extensions && !pattern.extensions.includes(ctx.ext)) {
     return false;
   }
-  if (commented && !pattern.matchComments) {
+  if (pattern.vueScriptOnly && ctx.ext === "vue" && !ctx.inVueScript) {
+    return false;
+  }
+  if (pattern.commentOnly ? !commented : commented) {
     return false;
   }
   if (ctx.inTestFile && pattern.skipInTestFile) {
@@ -540,6 +552,17 @@ function resolvePatternMatch(
   };
 }
 
+function updateVueScriptState(line: string, ctx: ScanLineContext): void {
+  if (ctx.ext !== "vue") {
+    return;
+  }
+  if (VUE_SCRIPT_OPEN_RE.test(line)) {
+    ctx.inVueScript = true;
+  } else if (VUE_SCRIPT_CLOSE_RE.test(line)) {
+    ctx.inVueScript = false;
+  }
+}
+
 /**
  * Scans a single file for common security anti-patterns.
  */
@@ -568,10 +591,12 @@ export function scanFileForPatterns(
     ext: getExtension(filePath),
     hasCredentialsTrue: CREDENTIALS_TRUE_RE.test(content),
     inTestFile,
+    inVueScript: false,
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = truncateLine(lines[i] ?? "");
+    updateVueScriptState(line, ctx);
     const commented = isCommentLine(line);
 
     for (const pattern of PATTERNS) {
