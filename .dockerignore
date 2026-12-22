@@ -1,0 +1,16 @@
+.git
+.github
+.husky
+.claude
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.nuxt
+**/.output
+**/dist
+**/.turbo
+**/coverage
+tests
+*.log
+*.sarif

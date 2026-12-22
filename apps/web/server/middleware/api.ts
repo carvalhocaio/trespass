@@ -5,9 +5,7 @@ import {
   getRequestURL,
   readRawBody,
 } from "h3";
-import { createApp } from "server";
-
-const honoApp = createApp({ recoverScans: process.env.NODE_ENV !== "test" });
+import { honoApp } from "../utils/hono";
 
 /**
  * Node exposes a repeated request header as an array. Web `Request` only

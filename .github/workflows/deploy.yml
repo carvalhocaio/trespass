@@ -1,0 +1,72 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    env:
+      SKIP_ENV_VALIDATION: "1"
+      NUXT_PUBLIC_SERVER_URL: https://trespass-sec.fly.dev
+      NUXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm check-types
+
+      - name: Lint and format check
+        run: pnpm check
+
+      - name: Run tests
+        run: pnpm test
+
+  deploy:
+    name: Deploy to Fly.io
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy app
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only --yes
+
+      - name: Verify health endpoint
+        run: |
+          for i in $(seq 1 12); do
+            if curl -sf https://trespass-sec.fly.dev/health && curl -sf https://trespass-sec.fly.dev/ready; then
+              echo "Health checks passed"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed after 60s"
+          exit 1
