@@ -7,5 +7,6 @@
     <main class="flex-1 bg-background">
       <slot />
     </main>
+    <Footer />
   </div>
 </template>

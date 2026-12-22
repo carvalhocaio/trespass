@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
+const VERSION_RE = /^\s*v\d+\.\d+\.\d+\s*$/;
+
 function trackPageErrors(page: Page): Error[] {
   const errors: Error[] = [];
   page.on("pageerror", (err) => errors.push(err));
@@ -29,6 +31,7 @@ test.describe("Public pages", () => {
       footer.getByRole("link", { name: "contributing" })
     ).toBeVisible();
     await expect(footer.getByRole("link", { name: "github" })).toBeVisible();
+    await expect(page.getByTestId("app-version")).toHaveText(VERSION_RE);
 
     expect(errors).toEqual([]);
   });
@@ -45,6 +48,7 @@ test.describe("Public pages", () => {
     await expect(page.getByText("33 patterns + entropy")).toBeVisible();
     await expect(page.getByText("25 rules · CWE / OWASP")).toBeVisible();
     await expect(page.getByText("9 rules · zero API key")).toBeVisible();
+    await expect(page.getByTestId("app-version")).toHaveText(VERSION_RE);
 
     expect(errors).toEqual([]);
   });

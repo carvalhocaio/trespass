@@ -5,7 +5,6 @@ import {
   Github,
   KeyRound,
   Package,
-  ShieldCheck,
   Sparkles,
   Zap,
 } from "lucide-vue-next";
@@ -21,9 +20,6 @@ useHead({
   ],
 });
 
-const {
-  public: { version },
-} = useRuntimeConfig();
 const { session } = await useAuthSession();
 
 const scanCategories = [
@@ -249,7 +245,7 @@ const steps = [
     </section>
 
     <!-- [ 02 ] Analysis layers -->
-    <section class="border-b border-border px-4 py-20">
+    <section class="px-4 py-20">
       <div class="container mx-auto max-w-5xl">
         <div class="mb-10 flex flex-wrap items-baseline justify-between gap-4">
           <h2
@@ -306,43 +302,5 @@ const steps = [
         </div>
       </div>
     </section>
-
-    <!-- Footer -->
-    <footer class="px-4 py-8">
-      <div
-        class="container mx-auto max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs text-muted-foreground"
-      >
-        <div class="flex items-center gap-2.5">
-          <ShieldCheck class="h-4 w-4 text-primary" />
-          <span class="font-semibold tracking-[0.14em] text-foreground">
-            TRESPASS
-          </span>
-          <span>·</span>
-          <span>Open source security scanner</span>
-          <span>·</span>
-          <span class="tabular">v{{ version }}</span>
-        </div>
-        <div class="flex items-center gap-4">
-          <NuxtLink to="/about" class="hover:text-primary transition-colors">
-            about
-          </NuxtLink>
-          <NuxtLink
-            to="/contributing"
-            class="hover:text-primary transition-colors"
-          >
-            contributing
-          </NuxtLink>
-          <a
-            href="https://github.com/carvalhocaio/trespass"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="hover:text-primary transition-colors inline-flex items-center gap-1.5"
-          >
-            <Github class="h-3.5 w-3.5" />
-            github
-          </a>
-        </div>
-      </div>
-    </footer>
   </div>
 </template>
