@@ -67,9 +67,17 @@ describe("SAST pattern coverage", () => {
     ["path traversal", `${"readFile"}(req.params.path)`, "Path", "ts"],
     ["weak hash MD5", `${"md5"}(password)`, "MD5", "ts"],
     ["weak hash SHA-1", `${"sha1"}(data)`, "SHA-1", "ts"],
-    ["insecure random", `${"Math.random"}()`, "Non-Cryptographic", "ts"],
+    [
+      "insecure random",
+      `const token = ${"Math.random"}().toString(36)`,
+      "Non-Cryptographic",
+      "ts",
+    ],
     ["JWT none alg", `algorithms: ['${"none"}']`, "JWT", "ts"],
     ["SSL verify off", `${"rejectUnauthorized"}: false`, "TLS", "ts"],
+    ["SSRF user URL", "fetch(req.query.url)", "SSRF", "ts"],
+    ["Vue v-html XSS", '<div v-html="html" />', "v-html", "vue"],
+    ["Prototype pollution", 'obj["__proto__"] = evil', "Prototype", "ts"],
   ];
 
   for (const [label, content, titleFragment, ext] of CASES) {

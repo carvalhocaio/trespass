@@ -31,7 +31,40 @@ describe("scanFileForPatterns", () => {
     expect(results[0]?.severity).toBe("critical");
   });
 
-  it(`detects ${"Math.random"}() as non-cryptographic random`, () => {
+  it("does NOT flag static or parameterized SQL queries", () => {
+    const content = [
+      'const rows = await db.query("SELECT * FROM users WHERE id = $1", [id]);',
+      "const res = sql`SELECT 1`;",
+    ].join("\n");
+    expect(scanFileForPatterns(content, "repo.ts")).toHaveLength(0);
+  });
+
+  it("detects dynamic command execution and shell:true while ignoring static literals", () => {
+    const safe = [
+      'execSync("git rev-parse HEAD");',
+      'subprocess.run(["git", "status"])',
+    ].join("\n");
+    expect(scanFileForPatterns(safe, "build.ts")).toHaveLength(0);
+
+    const risky = [
+      `child_process.exec(\`ls ${"${"}dir}\`);`,
+      "cp.execSync(userCmd);",
+      'spawn("sh", ["-c", cmd], { shell: true });',
+    ].join("\n");
+    const tsMatches = scanFileForPatterns(risky, "runner.ts");
+    expect(
+      tsMatches.filter((r) => r.ruleId === "command-injection")
+    ).toHaveLength(3);
+
+    const pyRisky = "subprocess.run(cmd, shell=True)";
+    const pyMatches = scanFileForPatterns(pyRisky, "runner.py");
+    expect(pyMatches.some((r) => r.ruleId === "command-injection")).toBe(true);
+  });
+
+  it("ignores Math.random() in UI/jitter but flags security contexts", () => {
+    const uiCode = "const jitter = Math.random() * 100;";
+    expect(scanFileForPatterns(uiCode, "chart.ts")).toHaveLength(0);
+
     const content = `const token = ${"Math.random"}().toString(36)`;
     const results = scanFileForPatterns(content, "auth.ts");
     expect(results.some((r) => r.title.includes("Non-Cryptographic"))).toBe(
@@ -74,10 +107,143 @@ describe("scanFileForPatterns", () => {
     expect(results[0]?.severity).toBe("critical");
   });
 
-  it(`detects ${"console"}.log as debug statement`, () => {
-    const content = `${"console"}.log('user data:', user)`;
-    const results = scanFileForPatterns(content, "handler.ts");
-    expect(results.some((r) => r.severity === "info")).toBe(true);
+  it("detects MD5 and SHA-1 via createHash and Go/Python APIs", () => {
+    const tsHash =
+      "const h = crypto.createHash('md5').update(x).digest('hex');";
+    expect(
+      scanFileForPatterns(tsHash, "hash.ts").some(
+        (r) => r.ruleId === "weak-hash-md5"
+      )
+    ).toBe(true);
+
+    const goSha = "h := sha1.New()";
+    expect(
+      scanFileForPatterns(goSha, "hash.go").some(
+        (r) => r.ruleId === "weak-hash-sha1"
+      )
+    ).toBe(true);
+  });
+
+  it("reports cors-wildcard as low without credentials and high with credentials: true", () => {
+    const basic = "app.use(cors({ origin: '*' }));";
+    const basicResults = scanFileForPatterns(basic, "server.ts");
+    expect(basicResults[0]).toMatchObject({
+      ruleId: "cors-wildcard",
+      severity: "low",
+    });
+
+    const withCreds = "app.use(cors({ origin: '*', credentials: true }));";
+    const credResults = scanFileForPatterns(withCreds, "server.ts");
+    expect(credResults[0]).toMatchObject({
+      ruleId: "cors-wildcard-credentials",
+      severity: "high",
+    });
+  });
+
+  it("detects debugger statements, ignores console.log, and skips debugger in tests", () => {
+    expect(
+      scanFileForPatterns(`${"console"}.log('user data:', user)`, "handler.ts")
+    ).toHaveLength(0);
+
+    const prod = scanFileForPatterns(`${"de"}bugger;`, "handler.ts");
+    expect(prod[0]).toMatchObject({
+      ruleId: "debug-debugger",
+      severity: "info",
+    });
+
+    expect(
+      scanFileForPatterns(`${"de"}bugger;`, "handler.test.ts")
+    ).toHaveLength(0);
+  });
+
+  it("ignores commented-out code except security TODO/FIXME comments", () => {
+    const commented = `// ${"eval"}(userInput)\n# ${"md5"}(x)\n// ${"TO"}DO: fix ${"auth"} bypass`;
+    const results = scanFileForPatterns(commented, "handler.ts");
+    expect(results).toHaveLength(1);
+    expect(results[0]?.ruleId).toBe("todo-fixme-security");
+  });
+
+  it("downgrades high/critical SAST findings to low inside test files while keeping low intact", () => {
+    const content = `${"eval"}(x)\n// ${"TO"}DO: fix ${"auth"} check`;
+    const results = scanFileForPatterns(content, "handler.test.ts");
+    expect(results[0]?.severity).toBe("low");
+    expect(results[1]?.severity).toBe("low");
+  });
+
+  it("detects Vue v-html, Svelte @html, SSRF, open redirect, deserialization, prototype pollution & Dockerfile curl|sh", () => {
+    expect(
+      scanFileForPatterns('<div v-html="rawHtml" />', "Card.vue")[0]?.ruleId
+    ).toBe("xss-vue-vhtml");
+    expect(
+      scanFileForPatterns("{@html rawHtml}", "Card.svelte")[0]?.ruleId
+    ).toBe("xss-svelte-html");
+    expect(
+      scanFileForPatterns("const fn = new Function('a', body);", "dyn.ts")[0]
+        ?.ruleId
+    ).toBe("dynamic-function-ctor");
+    expect(
+      scanFileForPatterns("await fetch(req.query.url);", "proxy.ts")[0]?.ruleId
+    ).toBe("ssrf-user-url");
+    expect(
+      scanFileForPatterns("res.redirect(req.query.next);", "auth.ts")[0]?.ruleId
+    ).toBe("open-redirect");
+    expect(
+      scanFileForPatterns("data = yaml.load(raw)", "loader.py")[0]?.ruleId
+    ).toBe("insecure-deserialization");
+    expect(
+      scanFileForPatterns("obj['__proto__'] = payload;", "merge.js")[0]?.ruleId
+    ).toBe("prototype-pollution");
+    expect(
+      scanFileForPatterns(
+        "RUN curl -fsSL https://example.com/install.sh | sh",
+        "Dockerfile"
+      )[0]?.ruleId
+    ).toBe("dockerfile-curl-pipe-sh");
+  });
+
+  it("detects GitHub Actions script injection, pull_request_target checkout & write-all permissions", () => {
+    const expr = (name: string) => `${"${{"} ${name} }}`;
+    const riskyWorkflow = [
+      "on:",
+      "  pull_request_target:",
+      "",
+      "# workflow permissions",
+      "permissions: write-all",
+      "jobs:",
+      "  build:",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "        with:",
+      `          ref: ${expr("github.event.pull_request.head.sha")}`,
+      "      - run: echo ok",
+      `      - run: echo ${expr("github.event.issue.title")}`,
+      "      - name: Safe env",
+      "        env:",
+      `          TITLE: ${expr("github.event.issue.title")}`,
+      "        run: |",
+      '          echo "$TITLE"',
+      `          echo ${expr("github.event.comment.body")}`,
+      "      - name: Folded run",
+      "        run: >",
+      `          echo ${expr("github.head_ref")}`,
+    ].join("\n");
+
+    const results = scanFileForPatterns(
+      riskyWorkflow,
+      ".github/workflows/pr.yml"
+    );
+    const ruleIds = results.map((r) => r.ruleId);
+    expect(ruleIds).toContain("gha-write-all-permissions");
+    expect(ruleIds).toContain("gha-pull-request-target-checkout");
+    expect(ruleIds.filter((id) => id === "gha-script-injection")).toHaveLength(
+      3
+    );
+
+    const testWorkflowResults = scanFileForPatterns(
+      riskyWorkflow,
+      "tests/.github/workflows/pr.test.yml"
+    );
+    expect(testWorkflowResults[0]?.severity).toBe("low");
   });
 
   it("returns correct line number", () => {

@@ -1,3 +1,5 @@
+import { formatCweSarifTag, getRuleMetadata } from "./rule-metadata";
+
 export type SarifLevel = "error" | "warning" | "note";
 
 export interface SarifFindingInput {
@@ -23,6 +25,7 @@ interface SarifRule {
   id: string;
   name: string;
   properties: {
+    precision?: "high" | "medium" | "low";
     "security-severity": string;
     tags: string[];
   };
@@ -128,6 +131,35 @@ function buildLocation(f: SarifFindingInput): SarifLocation | null {
   return { physicalLocation };
 }
 
+function buildSarifRule(
+  ruleId: string,
+  f: SarifFindingInput,
+  score: string
+): SarifRule {
+  const ruleMeta = getRuleMetadata(ruleId);
+  const tags = ["security", f.category];
+  if (ruleMeta?.cwe) {
+    tags.push(formatCweSarifTag(ruleMeta.cwe));
+  }
+  if (ruleMeta?.owasp) {
+    tags.push(`owasp/${ruleMeta.owasp.toLowerCase()}`);
+  }
+  const rule: SarifRule = {
+    id: ruleId,
+    name: f.title,
+    shortDescription: { text: f.title },
+    properties: {
+      tags,
+      "security-severity": score,
+      ...(ruleMeta ? { precision: ruleMeta.confidence } : {}),
+    },
+  };
+  if (f.remediation && f.remediation.trim().length > 0) {
+    rule.help = { text: f.remediation.trim() };
+  }
+  return rule;
+}
+
 /**
  * Serializes Trespass findings into a SARIF 2.1.0 log compatible with
  * GitHub Code Scanning and standard static-analysis consumers.
@@ -144,19 +176,7 @@ export function toSarifLog(
     const meta = SEVERITY_META[f.severity];
 
     if (!rulesById.has(ruleId)) {
-      const rule: SarifRule = {
-        id: ruleId,
-        name: f.title,
-        shortDescription: { text: f.title },
-        properties: {
-          tags: ["security", f.category],
-          "security-severity": meta.score,
-        },
-      };
-      if (f.remediation && f.remediation.trim().length > 0) {
-        rule.help = { text: f.remediation.trim() };
-      }
-      rulesById.set(ruleId, rule);
+      rulesById.set(ruleId, buildSarifRule(ruleId, f, meta.score));
     }
 
     const location = buildLocation(f);

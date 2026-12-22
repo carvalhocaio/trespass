@@ -266,6 +266,61 @@ const PATTERNS: SecretPattern[] = [
     description: "Cloudinary API credentials found in source code.",
     remediation: "Regenerate credentials at cloudinary.com and use env vars.",
   },
+  {
+    id: "neon-api-key",
+    name: "Neon API Key",
+    regex: /\bnapi_[A-Za-z0-9]{40,}\b/,
+    severity: "critical",
+    description: "Neon database API key found in source code.",
+    remediation:
+      "Revoke at console.neon.tech and store the key in environment variables.",
+  },
+  {
+    id: "fly-api-token",
+    name: "Fly.io API Token",
+    regex: /\b(?:fo1_|fm2_)[A-Za-z0-9_-]{30,}\b/,
+    severity: "critical",
+    description: "Fly.io API token found in source code.",
+    remediation:
+      "Revoke the token via `fly tokens revoke` and store it in CI/environment secrets.",
+  },
+  {
+    id: "gitlab-pat",
+    name: "GitLab Personal Access Token",
+    regex: /\bglpat-[A-Za-z0-9_-]{20,}\b/,
+    severity: "critical",
+    description: "GitLab Personal Access Token found in source code.",
+    remediation:
+      "Revoke in GitLab User Settings > Access Tokens and load from environment variables.",
+  },
+  {
+    id: "sendgrid-api-key",
+    name: "SendGrid API Key",
+    regex: /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,}\b/,
+    severity: "critical",
+    description: "SendGrid API key found in source code.",
+    remediation:
+      "Delete and rotate the API key in SendGrid Settings and store it in environment variables.",
+  },
+  {
+    id: "linear-api-key",
+    name: "Linear API Key",
+    regex: /\blin_api_[A-Za-z0-9]{30,}\b/,
+    severity: "high",
+    description: "Linear API key found in source code.",
+    remediation:
+      "Revoke at linear.app/settings/api and store it in environment variables.",
+  },
+  {
+    id: "gcp-service-account-key",
+    name: "GCP Service Account Private Key",
+    regex: /"private_key"\s*:\s*"-----BEGIN[^"]*PRIVATE KEY-----/,
+    severity: "critical",
+    description:
+      "Google Cloud Service Account JSON private key found in source code.",
+    remediation:
+      "Revoke the key in Google Cloud IAM and use Workload Identity Federation or a secrets manager.",
+  },
 ];
 
 // Patterns to skip (common false positives)

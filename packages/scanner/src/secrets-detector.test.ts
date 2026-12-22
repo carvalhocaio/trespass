@@ -208,6 +208,31 @@ describe("scanFileForSecrets", () => {
       ])
     );
   });
+
+  it("detects Neon, Fly.io, GitLab, SendGrid, Linear, and GCP Service Account credentials", () => {
+    const lines = [
+      `const neon = "${"napi_"}${"a1b2c3d4e5".repeat(4)}"`,
+      `const fly = "${"fo1_"}${"A1B2C3D4E5".repeat(3)}abcdef"`,
+      `const gitlab = "${"glpat-"}A1B2C3D4E5F6G7H8I9J0"`,
+      `const sg = "${"SG."}A1B2C3D4E5F6G7H8I9J0.${"A1B2C3D4E5F6G7H8I9J0A1B2C3D4E5F6"}"`,
+      `const lin = "${"lin_api_"}${"A1B2C3D4E5".repeat(3)}"`,
+      `{"private_key": "-----BEGIN RSA ${"PRIVATE"} KEY-----\\nMIIE"}`,
+    ].join("\n");
+
+    const results = scanFileForSecrets(lines, "src/deploy.ts");
+    const ids = results.map((r) => r.ruleId);
+
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "neon-api-key",
+        "fly-api-token",
+        "gitlab-pat",
+        "sendgrid-api-key",
+        "linear-api-key",
+        "gcp-service-account-key",
+      ])
+    );
+  });
 });
 
 describe("shannonEntropy and contextual entropy detection", () => {

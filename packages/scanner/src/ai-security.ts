@@ -300,6 +300,16 @@ function scanMcpConfig(content: string, filePath: string): AiSecurityMatch[] {
   return matches;
 }
 
+function isCommentLine(line: string): boolean {
+  const trimmed = line.trimStart();
+  return (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("/*")
+  );
+}
+
 function scanCodeForAiPatterns(
   content: string,
   filePath: string
@@ -315,6 +325,9 @@ function scanCodeForAiPatterns(
 
   for (let i = 0; i < lines.length; i++) {
     const line = truncateLine(lines[i] ?? "");
+    if (isCommentLine(line)) {
+      continue;
+    }
     for (const pattern of applicable) {
       if (!pattern.regex.test(line)) {
         continue;

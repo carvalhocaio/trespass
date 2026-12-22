@@ -196,4 +196,13 @@ describe("scanFileForAiSecurity — MCP config auditing", () => {
     expect(scanFileForAiSecurity("[]", "mcp.json")).toEqual([]);
     expect(scanFileForAiSecurity('{"other": {}}', "mcp.json")).toEqual([]);
   });
+
+  it("ignores commented-out AI code pattern lines", () => {
+    const commented = [
+      `// const system_prompt = \`You are ${"${"}req.body.role}\`;`,
+      "# allow_dangerous_deserialization = True",
+    ].join("\n");
+    expect(scanFileForAiSecurity(commented, "agent.ts")).toEqual([]);
+    expect(scanFileForAiSecurity(commented, "agent.py")).toEqual([]);
+  });
 });

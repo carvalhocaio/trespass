@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getRuleMetadata } from "@trespass/scanner/rule-metadata";
 import {
   AlertTriangle,
   Bot,
@@ -38,6 +39,7 @@ const { apiFetch } = useApi();
 const POLL_INTERVAL_MS = 3000;
 const ELAPSED_TICK_MS = 1000;
 const SARIF_SLUG_RE = /[^A-Za-z0-9._-]+/g;
+const CWE_NUM_RE = /^CWE-(\d+)$/i;
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
 type Category = IssueFinding["category"];
@@ -389,6 +391,16 @@ function githubFileUrl(finding: Finding): string | null {
     "main";
   const lineHash = finding.line ? `#L${finding.line}` : "";
   return `${scan.value.repo.htmlUrl}/blob/${encodeURIComponent(ref)}/${finding.file}${lineHash}`;
+}
+
+function cweMitreUrl(cwe: string | null | undefined): string | null {
+  if (!cwe) {
+    return null;
+  }
+  const match = CWE_NUM_RE.exec(cwe);
+  return match?.[1]
+    ? `https://cwe.mitre.org/data/definitions/${match[1]}.html`
+    : null;
 }
 
 const severityOrder: Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -1217,9 +1229,32 @@ function elapsed(
                       >
                         triage decision
                       </span>
-                      <span v-if="f.ruleId" class="text-muted-foreground/80">
-                        rule: {{ f.ruleId }}
-                      </span>
+                      <div
+                        v-if="f.ruleId"
+                        class="flex flex-wrap items-center gap-1.5 text-muted-foreground/80"
+                      >
+                        <span>rule: {{ f.ruleId }}</span>
+                        <template
+                          v-for="meta in [getRuleMetadata(f.ruleId)]"
+                          :key="f.ruleId"
+                        >
+                          <a
+                            v-if="meta?.cwe && cweMitreUrl(meta.cwe)"
+                            :href="cweMitreUrl(meta.cwe) ?? undefined"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="px-1.5 py-0.5 rounded-sm border border-border bg-card text-[10px] text-foreground/80 hover:border-primary/40 hover:text-primary transition-colors"
+                          >
+                            {{ meta.cwe }}
+                          </a>
+                          <span
+                            v-if="meta?.owasp"
+                            class="px-1.5 py-0.5 rounded-sm border border-border bg-card text-[10px] text-muted-foreground"
+                          >
+                            {{ meta.owasp }}
+                          </span>
+                        </template>
+                      </div>
                     </div>
                     <div class="flex flex-col sm:flex-row gap-2">
                       <Input

@@ -30,6 +30,9 @@
     "./repo-config": {
       "default": "./src/repo-config.ts"
     },
+    "./rule-metadata": {
+      "default": "./src/rule-metadata.ts"
+    },
     "./sarif": {
       "default": "./src/sarif.ts"
     },

@@ -42,7 +42,7 @@ useHead({ title: "About — Trespass" });
               Secrets Detection
             </h2>
             <Badge variant="outline" class="rounded-sm font-mono text-[11px]">
-              27 patterns + entropy
+              33 patterns + entropy
             </Badge>
           </div>
         </div>
@@ -75,15 +75,15 @@ useHead({ title: "About — Trespass" });
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            Stripe, Supabase, Resend &amp; Vercel keys
+            Stripe, Supabase, Neon, Fly.io, Resend, SendGrid &amp; Vercel keys
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            npm, PyPI, Slack, Discord &amp; Twilio tokens
+            GitLab, Linear, npm, PyPI, Slack, Discord &amp; Twilio tokens
           </li>
           <li class="flex items-center gap-1.5">
             <span class="text-primary">·</span>
-            Database URLs, Cloudinary URLs &amp; Shannon entropy literals
+            GCP Service Accounts, Database URLs &amp; Shannon entropy literals
           </li>
         </ul>
       </div>
@@ -99,33 +99,36 @@ useHead({ title: "About — Trespass" });
           <div class="flex items-center gap-2">
             <h2 class="font-mono font-semibold text-foreground">SAST</h2>
             <Badge variant="outline" class="rounded-sm font-mono text-[11px]">
-              14 patterns
+              25 rules · CWE / OWASP
             </Badge>
           </div>
         </div>
         <p class="text-sm text-muted-foreground mb-4 leading-relaxed">
           Deterministic static pattern analysis across TypeScript, JavaScript,
-          Python, Go, Ruby, PHP, and Java.
+          Vue, Svelte, HTML, Python, Go, Ruby, PHP, Java, Dockerfiles, and
+          GitHub Actions workflows — with comment filtering and test-file
+          severity attenuation to minimize false positives.
         </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
           <div>
             <p
               class="text-foreground mb-1.5 uppercase tracking-wide text-[10px]"
             >
-              Injection &amp; XSS
+              Injection, SSRF &amp; XSS
             </p>
             <ul class="space-y-1 text-muted-foreground">
               <li>
                 <span class="text-primary">·</span>
-                SQL concatenation &amp; eval()
+                SQL interpolation, eval() &amp; new Function()
               </li>
               <li>
                 <span class="text-primary">·</span>
-                Command execution &amp; path traversal
+                Command injection, path traversal &amp; SSRF
               </li>
               <li>
                 <span class="text-primary">·</span>
-                innerHTML &amp; dangerouslySetInnerHTML
+                innerHTML, dangerouslySetInnerHTML, v-html &amp;
+                &#123;@html&#125;
               </li>
             </ul>
           </div>
@@ -133,20 +136,21 @@ useHead({ title: "About — Trespass" });
             <p
               class="text-foreground mb-1.5 uppercase tracking-wide text-[10px]"
             >
-              Crypto &amp; Auth
+              Crypto, CI/CD &amp; Supply Chain
             </p>
             <ul class="space-y-1 text-muted-foreground">
               <li>
                 <span class="text-primary">·</span>
-                MD5, SHA-1, Math.random()
+                MD5, SHA-1, security-context Math.random()
               </li>
               <li>
                 <span class="text-primary">·</span>
-                JWT alg=none, CORS *, disabled TLS
+                JWT alg=none, CORS * + credentials, disabled TLS
               </li>
               <li>
                 <span class="text-primary">·</span>
-                Leftover debug statements &amp; security TODOs
+                GitHub Actions injection, Dockerfile curl|sh &amp;
+                deserialization
               </li>
             </ul>
           </div>

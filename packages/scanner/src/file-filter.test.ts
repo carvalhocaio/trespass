@@ -17,6 +17,12 @@ describe("file-filter", () => {
   it("filters scannable code files and excludes .trespass.yml", () => {
     expect(shouldScanFile("src/app.ts")).toBe(true);
     expect(shouldScanFile("app/main.py")).toBe(true);
+    expect(shouldScanFile("apps/web/app/pages/index.vue")).toBe(true);
+    expect(shouldScanFile("src/App.svelte")).toBe(true);
+    expect(shouldScanFile("public/index.html")).toBe(true);
+    expect(shouldScanFile("Dockerfile")).toBe(true);
+    expect(shouldScanFile("Dockerfile.prod")).toBe(true);
+    expect(shouldScanFile("deploy/app.dockerfile")).toBe(true);
     expect(shouldScanFile(".trespass.yml")).toBe(false);
     expect(shouldScanFile(".trespass.yaml")).toBe(false);
     expect(shouldScanFile("node_modules/pkg/index.js")).toBe(false);

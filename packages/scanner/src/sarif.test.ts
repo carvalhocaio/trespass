@@ -97,5 +97,28 @@ describe("toSarifLog", () => {
     expect(infoResult?.ruleId).toBe("llm/finding");
     expect(infoResult?.level).toBe("note");
     expect(infoResult?.locations?.[0]?.physicalLocation.region).toBeUndefined();
+
+    const secretRule = run.tool.driver.rules.find(
+      (r) => r.id === "aws-access-key"
+    );
+    expect(secretRule?.properties.tags).toEqual(
+      expect.arrayContaining([
+        "security",
+        "secret",
+        "external/cwe/cwe-798",
+        "owasp/a07:2021",
+      ])
+    );
+    expect(secretRule?.properties.precision).toBe("high");
+
+    const cveRule = run.tool.driver.rules.find((r) => r.id === "CVE-2024-0001");
+    expect(cveRule?.properties.tags).toEqual(
+      expect.arrayContaining([
+        "security",
+        "dependency",
+        "external/cwe/cwe-1395",
+        "owasp/a06:2021",
+      ])
+    );
   });
 });

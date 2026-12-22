@@ -20,6 +20,10 @@ export const SCANNABLE_EXTENSIONS = new Set([
   "toml",
   "sh",
   "bash",
+  "vue",
+  "svelte",
+  "html",
+  "dockerfile",
 ]);
 
 export const SKIP_PATH_PATTERNS = [
@@ -66,7 +70,11 @@ export function shouldScanFile(path: string): boolean {
   if (isRepoConfigFile(path) || isSkippedPath(path)) {
     return false;
   }
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const base = path.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
+  if (base === "dockerfile" || base.startsWith("dockerfile.")) {
+    return true;
+  }
+  const ext = base.split(".").pop() ?? "";
   return SCANNABLE_EXTENSIONS.has(ext);
 }
 
