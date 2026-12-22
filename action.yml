@@ -61,7 +61,7 @@ runs:
       shell: bash
       run: |
         cd "${{ github.action_path }}"
-        pnpm install --frozen-lockfile --ignore-scripts
+        pnpm install --filter @trespass/cli... --frozen-lockfile --ignore-scripts
         pnpm --filter @trespass/cli build
 
     - name: Run Trespass scan

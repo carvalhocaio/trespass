@@ -1,6 +1,7 @@
 {
   "name": "@trespass/cli",
   "version": "1.18.0",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "trespass": "./dist/bin.mjs"

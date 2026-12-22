@@ -2,6 +2,7 @@
   "name": "@trespass/scanner",
   "type": "module",
   "version": "1.18.0",
+  "license": "MIT",
   "exports": {
     "./ai-security": {
       "default": "./src/ai-security.ts"

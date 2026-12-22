@@ -92,11 +92,12 @@ node packages/cli/dist/bin.mjs scan . --format sarif --output results.sarif --fa
 ### GitHub Action (`action.yml`)
 
 ```yaml
-- uses: carvalhocaio/trespass@v1.18.0
+- uses: carvalhocaio/trespass@v1
   with:
-    format: sarif
-    output: trespass.sarif
+    path: "."
+    sarif-file: trespass.sarif
     fail-on: high
+    upload-sarif: "true"
 ```
 
 ---
@@ -138,4 +139,4 @@ trespass/
 | `pnpm test:e2e` | Playwright Chromium E2E suite (11 tests against production build) |
 | `pnpm db:push` | Push Drizzle schema to PostgreSQL |
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for rule contribution guidelines and [SECURITY.md](./SECURITY.md) for private vulnerability reporting.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for rule contribution guidelines, [SECURITY.md](./SECURITY.md) for private vulnerability reporting, and [LICENSE](./LICENSE) (MIT).
