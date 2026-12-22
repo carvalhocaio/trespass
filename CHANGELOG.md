@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-22
+
+### Added
+
+- Faster scans powered by streaming tarball ingestion, OSV.dev advisories with CVSS scoring, a redesigned interface, and public-repository sync through your GitHub login, so a PAT is no longer required. (#74ced20)
+- Finding triage that persists across scans (false positive, acknowledged, accepted risk), a "new / fixed" diff against the previous scan, AI/Agent/MCP security checks, and per-repository `.trespass.yml` config with inline `trespass-ignore` suppressions. (#035c5fd)
+- A standalone CLI, SARIF 2.1.0 export, a GitHub Action for CI scanning, a durable scan queue, live scan progress over SSE, and a portfolio security posture view. (#9eb07ea)
+- CWE and OWASP Top 10 references on every finding, along with refined rules that close several detection blind spots. (#1436d3b)
+- Error monitoring with Sentry on both server and client, with sensitive data scrubbed before it is sent. (#ccf2ce3)
+- A `/ready` health endpoint and production deployment support. (#eeffa9c)
+
+### Fixed
+
+- The scan page no longer stays stuck on its loading screen while the browser's notification permission prompt is unanswered. (#219ba8f)
+- The GitHub Action no longer fails during setup with a "multiple versions of pnpm" error. (#d0719ad)
+- Upgraded dependencies with known critical vulnerabilities (better-auth, Vite, Nuxt DevTools, Vitest, happy-dom and several transitive packages). (#7a4a407)
+
+### Documentation
+
+- New `/contributing` page, `CONTRIBUTING.md`, `SECURITY.md` and issue templates. (#28a0487)
+
 ## [1.17.4] - 2026-07-03
 
 ### Fixed
