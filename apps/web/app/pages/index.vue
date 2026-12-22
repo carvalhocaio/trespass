@@ -326,6 +326,12 @@ const steps = [
           <NuxtLink to="/about" class="hover:text-primary transition-colors">
             about
           </NuxtLink>
+          <NuxtLink
+            to="/contributing"
+            class="hover:text-primary transition-colors"
+          >
+            contributing
+          </NuxtLink>
           <a
             href="https://github.com/carvalhocaio/trespass"
             target="_blank"

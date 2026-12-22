@@ -7,6 +7,7 @@ const route = useRoute();
 const navLinks = [
   { label: "Dashboard", to: "/dashboard" },
   { label: "About", to: "/about" },
+  { label: "Contributing", to: "/contributing" },
 ];
 </script>
 

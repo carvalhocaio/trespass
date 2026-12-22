@@ -1,0 +1,38 @@
+name: New Detection Rule Request
+description: Propose a new SAST, secret, AI/MCP, or CI/CD detection rule
+title: "[Rule]: "
+labels: ["enhancement", "scanner"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - SAST
+        - Secret
+        - AI / MCP
+        - GitHub Actions / Dockerfile
+        - Dependency / Lockfile
+    validations:
+      required: true
+  - type: input
+    id: cwe
+    attributes:
+      label: CWE / OWASP Reference
+      placeholder: "CWE-918 / A10:2021"
+    validations:
+      required: true
+  - type: textarea
+    id: vulnerable
+    attributes:
+      label: Vulnerable example (should match)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: safe
+    attributes:
+      label: Safe counter-example (must NOT match)
+      render: text
+    validations:
+      required: true
