@@ -8,7 +8,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       allowExternal: true,
-      include: ["**/app/**", "**/server/**"],
+      include: ["app/**/*.ts", "server/**/*.ts"],
       reporter: ["text", "html", "json-summary"],
       thresholds: {
         // These are a floor, not a goal. They are pinned to the exact

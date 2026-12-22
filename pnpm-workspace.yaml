@@ -11,4 +11,12 @@ catalog:
   zod: ^4.1.13
   typescript: ^6
   "@types/node": ^22.13.14
-  better-auth: 1.6.11
+  better-auth: 1.7.31
+minimumReleaseAgeExclude:
+  - '@nuxt/devtools-assets@4.4.0'
+  - '@nuxt/devtools-kit@4.4.0'
+  - '@nuxt/devtools@4.4.0'
+overrides:
+  # Security: patched releases for transitive deps flagged by the self-scan.
+  "cross-spawn@<7.1.0": ^7.1.2
+  "proxy-addr@<2.0.8": ^2.0.8

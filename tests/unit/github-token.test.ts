@@ -15,6 +15,14 @@ vi.mock("@trespass/auth", () => ({
 
 vi.mock("@trespass/env/server", () => ({ env: TEST_ENV }));
 
+const accountState = vi.hoisted(() => ({
+  findGitHubAccountId: vi.fn(),
+}));
+
+vi.mock("@server/lib/github-account", () => ({
+  findGitHubAccountId: accountState.findGitHubAccountId,
+}));
+
 vi.mock("@trespass/crypto", () => ({
   createCrypto: vi.fn(() => ({
     encrypt: vi.fn((v: string) => `enc(${v})`),
@@ -30,6 +38,7 @@ import {
 describe("unit: github-token", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    accountState.findGitHubAccountId.mockResolvedValue("acc-1");
   });
 
   it("getGitHubOAuthToken returns accessToken when available", async () => {
@@ -40,7 +49,7 @@ describe("unit: github-token", () => {
 
     expect(token).toBe("gho_abc");
     expect(authSpies.getAccessToken).toHaveBeenCalledWith({
-      body: { providerId: "github", userId: "user-1" },
+      body: { accountId: "acc-1", userId: "user-1" },
       headers,
     });
   });
@@ -51,6 +60,20 @@ describe("unit: github-token", () => {
 
     authSpies.getAccessToken.mockResolvedValue(null);
     expect(await getGitHubOAuthToken("user-1")).toBeNull();
+  });
+
+  it("getGitHubOAuthToken returns null without a linked GitHub account", async () => {
+    accountState.findGitHubAccountId.mockResolvedValue(null);
+
+    expect(await getGitHubOAuthToken("user-1")).toBeNull();
+    expect(authSpies.getAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("getGitHubOAuthToken returns null when the account lookup fails", async () => {
+    accountState.findGitHubAccountId.mockRejectedValue(new Error("db down"));
+
+    expect(await getGitHubOAuthToken("user-1")).toBeNull();
+    expect(authSpies.getAccessToken).not.toHaveBeenCalled();
   });
 
   it("getGitHubOAuthToken returns null when auth throws", async () => {

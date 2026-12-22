@@ -16,8 +16,8 @@
     "@trespass/env": "workspace:*",
     "@trespass/github": "workspace:*",
     "@trespass/scanner": "workspace:*",
-    "@vitest/coverage-v8": "^3.2.4",
+    "@vitest/coverage-v8": "^4.1.12",
     "hono": "^4.8.2",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

@@ -1,6 +1,7 @@
 import { auth } from "@trespass/auth";
 import { createCrypto } from "@trespass/crypto";
 import { env } from "@trespass/env/server";
+import { findGitHubAccountId } from "./github-account";
 
 const crypto = createCrypto(env.SECRET_ENCRYPTION_KEY);
 
@@ -20,8 +21,12 @@ export async function getGitHubOAuthToken(
   headers?: Headers
 ): Promise<string | null> {
   try {
+    const accountId = await findGitHubAccountId(userId);
+    if (!accountId) {
+      return null;
+    }
     const result = await auth.api.getAccessToken({
-      body: { providerId: "github", userId },
+      body: { accountId, userId },
       headers,
     });
     if (result?.accessToken) {

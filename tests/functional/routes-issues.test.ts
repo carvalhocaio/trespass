@@ -71,6 +71,10 @@ const dbHolder = vi.hoisted(() => ({
   db: undefined as DbMock | undefined,
 }));
 
+vi.mock("@server/lib/github-account", () => ({
+  findGitHubAccountId: vi.fn().mockResolvedValue("acc-github"),
+}));
+
 vi.mock("@trespass/db", () => ({
   createDb: vi.fn(() => dbHolder.db),
 }));

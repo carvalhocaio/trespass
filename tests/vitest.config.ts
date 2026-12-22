@@ -57,10 +57,17 @@ export default defineConfig({
         //     services/scanner/secrets-detector.ts:248-249 — a dedupe guard
         //     that can't trigger because no two entries in either pattern
         //     list share the same id/name.
-        lines: 99.71,
-        functions: 100,
-        statements: 99.71,
-        branches: 95.55,
+        //
+        // Re-pinned on the Vitest 3 -> 4 upgrade (2026-12-22): v4's AST-aware
+        // coverage remapping counts inline callbacks such as
+        // `.catch(() => null)` as functions and splits branches differently,
+        // so the same code measures lower. No source or test lost coverage;
+        // these are the v4 numbers of the suite that scored 99.71 / 100 /
+        // 99.71 / 95.55 under v3.
+        lines: 99.36,
+        functions: 95.39,
+        statements: 98.87,
+        branches: 93.79,
       },
     },
   },
