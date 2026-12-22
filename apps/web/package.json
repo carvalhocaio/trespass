@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@nuxtjs/color-mode": "^3.5.2",
+    "@sentry/vue": "^11.28.0",
     "@trespass/env": "workspace:*",
     "@trespass/scanner": "workspace:*",
     "@vueuse/core": "^14.3.0",

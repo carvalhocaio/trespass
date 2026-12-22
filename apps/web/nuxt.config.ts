@@ -72,6 +72,7 @@ export default defineNuxtConfig({
     serverUrl: "",
     public: {
       serverUrl: process.env.NUXT_PUBLIC_SERVER_URL ?? "",
+      sentryDsn: process.env.NUXT_PUBLIC_SENTRY_DSN ?? "",
       version,
     },
   },

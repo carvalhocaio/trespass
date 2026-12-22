@@ -13,6 +13,11 @@ import { REDACTED, redactSecrets } from "./redact";
 // user-submitted secrets. They must never leave the process.
 const SENSITIVE_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
 
+export interface SentryCaptureContext {
+  extra?: Record<string, unknown>;
+  tags?: Record<string, string>;
+}
+
 let initialized = false;
 
 function redactHeaders(
@@ -38,8 +43,19 @@ function redactExceptionMessages(event: ErrorEvent): void {
   }
 }
 
+function redactExtra(extra: Record<string, unknown>): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(extra)) {
+    sanitized[key] = typeof value === "string" ? redactSecrets(value) : value;
+  }
+  return sanitized;
+}
+
 export function sanitizeEvent(event: ErrorEvent): ErrorEvent {
   redactExceptionMessages(event);
+  if (event.extra) {
+    event.extra = redactExtra(event.extra);
+  }
 
   const { request } = event;
   if (!request) {
@@ -68,6 +84,8 @@ export function initSentry(): boolean {
   }
   sentryInit({
     dsn,
+    environment: env.NODE_ENV,
+    release: `trespass@${process.env.npm_package_version ?? "1.17.4"}`,
     // Error capture only — no tracing, no profiling.
     tracesSampleRate: 0,
     // Never attach PII (IP, headers, cookies) automatically.
@@ -78,8 +96,15 @@ export function initSentry(): boolean {
   return true;
 }
 
-export function captureException(err: unknown): void {
+export function captureException(
+  err: unknown,
+  context?: SentryCaptureContext
+): void {
   if (!initialized) {
+    return;
+  }
+  if (context) {
+    sentryCaptureException(err, context);
     return;
   }
   sentryCaptureException(err);

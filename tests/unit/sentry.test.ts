@@ -11,12 +11,16 @@ const sentryMock = vi.hoisted(() => ({
 vi.mock("@sentry/node", () => sentryMock);
 
 const envMock = vi.hoisted(() => ({
-  env: { SENTRY_DSN: undefined as string | undefined },
+  env: {
+    SENTRY_DSN: undefined as string | undefined,
+    NODE_ENV: "production" as const,
+  },
 }));
 
 vi.mock("@trespass/env/server", () => envMock);
 
 const DSN = "https://key@o1.ingest.sentry.io/1";
+const RELEASE_RE = /^trespass@/;
 
 function loadSentry(dsn?: string) {
   envMock.env.SENTRY_DSN = dsn;
@@ -45,6 +49,8 @@ describe("lib/sentry", () => {
     expect(sentryMock.init).toHaveBeenCalledWith(
       expect.objectContaining({
         dsn: DSN,
+        environment: "production",
+        release: expect.stringMatching(RELEASE_RE),
         tracesSampleRate: 0,
         sendDefaultPii: false,
         beforeSend: expect.any(Function),
@@ -141,16 +147,37 @@ describe("lib/sentry", () => {
     expect(sentryMock.captureMessage).not.toHaveBeenCalled();
   });
 
-  it("forwards capture helpers after initialization", async () => {
+  it("forwards capture helpers with optional context after initialization", async () => {
     const sentry = await loadSentry(DSN);
     sentry.initSentry();
 
     const err = new Error("x");
+    const ctx = { tags: { component: "scan-worker" } };
     sentry.captureException(err);
+    sentry.captureException(err, ctx);
     sentry.captureMessage("m");
 
     expect(sentryMock.captureException).toHaveBeenCalledWith(err);
+    expect(sentryMock.captureException).toHaveBeenCalledWith(err, ctx);
     expect(sentryMock.captureMessage).toHaveBeenCalledWith("m");
+  });
+
+  it("redacts secret strings inside event.extra while preserving non-strings", async () => {
+    const { sanitizeEvent } = await loadSentry(DSN);
+
+    const event = {
+      extra: {
+        token: `ghp_${"b".repeat(36)}`,
+        attempt: 3,
+      },
+    } as unknown as ErrorEvent;
+
+    const sanitized = sanitizeEvent(event);
+
+    expect(sanitized.extra).toEqual({
+      token: "[redacted]",
+      attempt: 3,
+    });
   });
 
   it("resolves flushSentry immediately when not initialized", async () => {

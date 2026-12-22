@@ -2,9 +2,14 @@ import type { H3Event } from "h3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchMock = vi.hoisted(() => vi.fn(() => new Response("ok")));
+const captureExceptionMock = vi.hoisted(() => vi.fn());
 
-vi.mock("server", () => ({
-  createApp: () => ({ fetch: fetchMock }),
+vi.mock("server/sentry", () => ({
+  captureException: captureExceptionMock,
+}));
+
+vi.mock("../../server/utils/hono", () => ({
+  honoApp: { fetch: fetchMock },
 }));
 
 function makeEvent(rawPath: string, method = "GET"): H3Event {
@@ -46,5 +51,26 @@ describe("server/middleware/api", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result).toBeUndefined();
+  });
+
+  it("captures unexpected gateway errors to Sentry and returns 500 JSON", async () => {
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const boom = new Error("upstream crashed");
+    fetchMock.mockRejectedValueOnce(boom);
+
+    const { default: apiMiddleware } = await import(
+      "../../server/middleware/api"
+    );
+
+    const response = (await apiMiddleware(makeEvent("/api/scans"))) as Response;
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Internal Server Error" });
+    expect(captureExceptionMock).toHaveBeenCalledWith(boom, {
+      tags: { component: "api-gateway" },
+    });
+    errorSpy.mockRestore();
   });
 });

@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const INVALID_ENV_ERROR = /Invalid environment variables/;
 
-const MANAGED_KEYS = ["NUXT_PUBLIC_SERVER_URL", "SKIP_ENV_VALIDATION"] as const;
+const MANAGED_KEYS = [
+  "NUXT_PUBLIC_SERVER_URL",
+  "NUXT_PUBLIC_SENTRY_DSN",
+  "SKIP_ENV_VALIDATION",
+] as const;
 
 type EnvOverrides = Record<string, string | undefined>;
 
@@ -57,5 +61,24 @@ describe("env/web", () => {
       NUXT_PUBLIC_SERVER_URL: "not-a-url",
     });
     expect(env.NUXT_PUBLIC_SERVER_URL).toBe("not-a-url");
+  });
+
+  it("parses optional NUXT_PUBLIC_SENTRY_DSN when valid", async () => {
+    const { env } = await loadWebEnv({
+      NUXT_PUBLIC_SERVER_URL: "http://localhost:3000",
+      NUXT_PUBLIC_SENTRY_DSN: "https://key@o1.ingest.sentry.io/1",
+    });
+    expect(env.NUXT_PUBLIC_SENTRY_DSN).toBe(
+      "https://key@o1.ingest.sentry.io/1"
+    );
+  });
+
+  it("throws when NUXT_PUBLIC_SENTRY_DSN is not a valid URL", async () => {
+    await expect(
+      loadWebEnv({
+        NUXT_PUBLIC_SERVER_URL: "http://localhost:3000",
+        NUXT_PUBLIC_SENTRY_DSN: "not-a-dsn",
+      })
+    ).rejects.toThrow(INVALID_ENV_ERROR);
   });
 });

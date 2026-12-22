@@ -7,6 +7,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { resolveGitHubToken } from "../../lib/github-token";
 import { logger } from "../../lib/logger";
 import { toRedactedMessage } from "../../lib/redact";
+import { captureException } from "../../lib/sentry";
 import { emitScanUpdate } from "./events";
 import { runScan } from "./index";
 import type { LlmConfig } from "./llm-reviewer";
@@ -151,6 +152,9 @@ function drainQueue(): void {
             { scanId, reason: toRedactedMessage(err) },
             "queued scan worker failed"
           );
+          captureException(err, {
+            tags: { component: "scan-worker", scanId },
+          });
         })
         .finally(() => {
           credentialsCache.delete(scanId);

@@ -5,6 +5,7 @@ import {
   getRequestURL,
   readRawBody,
 } from "h3";
+import { captureException } from "server/sentry";
 import { honoApp } from "../utils/hono";
 
 /**
@@ -55,6 +56,7 @@ export default defineEventHandler(async (event) => {
   } catch (error) {
     // Never surface internals to the client — log and answer generically.
     console.error("[api-gateway] request failed", error);
+    captureException(error, { tags: { component: "api-gateway" } });
     return new Response(JSON.stringify({ error: "Internal Server Error" }), {
       status: 500,
       headers: { "content-type": "application/json" },

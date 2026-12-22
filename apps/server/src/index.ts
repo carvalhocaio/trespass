@@ -32,6 +32,7 @@ export function createApp(options?: { recoverScans?: boolean }) {
   if (options?.recoverScans) {
     recoverInterruptedScans().catch((err: unknown) => {
       logger.error({ err }, "scan recovery failed");
+      captureException(err, { tags: { component: "scan-recovery" } });
     });
   }
 
@@ -71,6 +72,7 @@ export function createApp(options?: { recoverScans?: boolean }) {
       return c.json({ ok: true });
     } catch (err) {
       logger.error({ err }, "ready check failed");
+      captureException(err, { tags: { component: "healthcheck" } });
       return c.json({ ok: false }, 503);
     }
   });

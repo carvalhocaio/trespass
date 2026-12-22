@@ -37,6 +37,7 @@ if (!process.env.VITEST) {
 export const env = createEnv({
   client: {
     NUXT_PUBLIC_SERVER_URL: z.url(),
+    NUXT_PUBLIC_SENTRY_DSN: z.url().optional(),
   },
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,
   emptyStringAsUndefined: true,
