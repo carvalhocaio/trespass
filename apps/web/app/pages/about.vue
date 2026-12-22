@@ -119,7 +119,7 @@ useHead({ title: "About — Trespass" });
             <ul class="space-y-1 text-muted-foreground">
               <li>
                 <span class="text-primary">·</span>
-                SQL interpolation, eval() &amp; new Function()
+                SQL interpolation, eval() &amp; new Function()<!-- trespass-ignore: eval-usage -->
               </li>
               <li>
                 <span class="text-primary">·</span>

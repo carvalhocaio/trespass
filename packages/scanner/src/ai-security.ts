@@ -30,6 +30,7 @@ const CODE_PATTERNS: AiCodePattern[] = [
     remediation:
       "Keep system prompts static and pass untrusted user input inside dedicated user message turns or delimited data blocks.",
     regex:
+      // trespass-ignore-next-line: command-injection — detector regex source
       /(?:system(?:_?prompt|_?message)?)\s*[=:]\s*(?:`[^`]*\$\{|f['"][^'"]*\{)[^}]*(?:req|request|input|user|body|query|param)/i,
     extensions: ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py"],
   },

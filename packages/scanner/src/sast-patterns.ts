@@ -75,6 +75,7 @@ const PATTERNS: SastPattern[] = [
     id: "dynamic-function-ctor",
     title: "Dynamic Function Constructor",
     description:
+      // trespass-ignore-next-line: eval-usage — rule description text
       "new Function() compiles and executes strings as code, creating an injection risk similar to eval().",
     severity: "high",
     remediation:

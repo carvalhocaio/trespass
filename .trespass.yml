@@ -1,0 +1,10 @@
+# Trespass scan config for this repository (read by the CLI, the GitHub
+# Action and the web app). Test suites contain deliberate fixtures — fake
+# secrets, eval() and injection samples — that exercise the detectors, so
+# they are excluded from the self-scan. Production code is still scanned.
+ignore_paths:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "tests/"
+  - "e2e/"
+  - "apps/web/tests/"
