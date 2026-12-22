@@ -61,6 +61,7 @@ pnpm check        # Ultracite / Biome lint & format
 pnpm check-types  # TypeScript across all packages & Nuxt
 pnpm test         # Full Vitest suite + coverage thresholds
 pnpm build        # CLI, server & Nuxt production build
+pnpm test:e2e     # Playwright browser E2E suite (runs against built web server)
 ```
 
 ## Commit Convention

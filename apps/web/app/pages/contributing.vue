@@ -197,7 +197,8 @@ pnpm dev</code></pre>
         ><code>pnpm check        # Ultracite / Biome lint &amp; format
 pnpm check-types  # TypeScript + Nuxt typecheck
 pnpm test         # Vitest suite + coverage thresholds
-pnpm build        # CLI, server &amp; web production build</code></pre>
+pnpm build        # CLI, server &amp; web production build
+pnpm test:e2e     # Playwright browser E2E suite</code></pre>
         <div
           class="flex flex-wrap gap-4 font-mono text-xs text-muted-foreground"
         >

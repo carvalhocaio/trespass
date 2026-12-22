@@ -29,7 +29,9 @@
       "!**/components/ui",
       "!**/app/lib/utils.ts",
       "!agent/.venv",
-      "!agent/**/__pycache__"
+      "!agent/**/__pycache__",
+      "!**/playwright-report",
+      "!**/test-results"
     ]
   },
   "formatter": {
