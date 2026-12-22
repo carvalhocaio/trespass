@@ -75,9 +75,14 @@ vi.mock("@trespass/scanner/ai-security", () => ({
   scanFileForAiSecurity: vi.fn(),
 }));
 
-vi.mock("@trespass/scanner/deps", () => ({
-  auditDependencies: vi.fn(),
-}));
+vi.mock("@trespass/scanner/deps", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@trespass/scanner/deps")>();
+  return {
+    ...actual,
+    auditDependencies: vi.fn(),
+  };
+});
 
 vi.mock("@server/services/scanner/llm-reviewer", () => ({
   reviewFileWithLlm: vi.fn(),
@@ -213,6 +218,7 @@ describe("runScan — phaseDepAudit", () => {
         manifestPath: "package.json",
         packageName: "lodash",
         remediation: "Upgrade lodash",
+        ruleId: "CVE-2021-1",
         severity: "high",
         title: "lodash vuln",
       },
@@ -231,10 +237,11 @@ describe("runScan — phaseDepAudit", () => {
     expect(dep?.file).toBe("package.json");
     expect(dep?.description).toBe(
       [
-        "Prototype pollution",
-        "CVE: CVE-2021-1",
         "Package: lodash@4.17.20",
+        "CVE: CVE-2021-1",
         "Fixed in: 4.17.21",
+        "",
+        "Prototype pollution",
       ].join("\n")
     );
   });
@@ -268,7 +275,7 @@ describe("runScan — phaseDepAudit", () => {
     const dep = mockDb.getFindings().find((f) => f.category === "dependency");
     expect(dep?.file).toBe("requirements.txt");
     expect(dep?.description).toBe(
-      ["Insecure default", "Package: django@1.0.0"].join("\n")
+      ["Package: django@1.0.0", "", "Insecure default"].join("\n")
     );
   });
 

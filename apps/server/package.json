@@ -15,7 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@hono/node-server": "^1.14.4",
+    "@hono/node-server": "^2.1.13",
     "@sentry/node": "^10.63.0",
     "@trespass/auth": "workspace:*",
     "@trespass/crypto": "workspace:*",
@@ -27,7 +27,7 @@
     "dotenv": "catalog:",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.8.2",
-    "nanoid": "^5.1.11",
+    "nanoid": "^5.1.16",
     "pino": "^9.14.0",
     "zod": "catalog:"
   },

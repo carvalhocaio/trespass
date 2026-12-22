@@ -11,7 +11,7 @@ import {
   shouldFailScan,
 } from "./formatters";
 
-export const CLI_VERSION = "1.18.2";
+export const CLI_VERSION = "1.18.3";
 
 export interface CliIo {
   stderr(text: string): void;

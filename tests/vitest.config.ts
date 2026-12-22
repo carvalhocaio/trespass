@@ -64,10 +64,13 @@ export default defineConfig({
         // so the same code measures lower. No source or test lost coverage;
         // these are the v4 numbers of the suite that scored 99.71 / 100 /
         // 99.71 / 95.55 under v3.
+        // Updated from 93.79 -> 93.75 after moving 4 covered inline branches
+        // from apps/server/src/services/scanner/index.ts into
+        // @trespass/scanner/deps (denominator 532 -> 528, same 33 uncovered).
         lines: 99.36,
         functions: 95.39,
         statements: 98.87,
-        branches: 93.79,
+        branches: 93.75,
       },
     },
   },

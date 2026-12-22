@@ -2,7 +2,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 
 import { scanFileForAiSecurity } from "./ai-security";
-import { auditDependencies } from "./deps-auditor";
+import {
+  auditDependencies,
+  formatDependencyFindingDescription,
+} from "./deps-auditor";
 import {
   detectManifestType,
   isSkippedPath,
@@ -354,14 +357,7 @@ export async function scanDirectory(
       if (!isRuleAllowed(repoConfig, vuln.severity, ruleId)) {
         continue;
       }
-      const description = [
-        vuln.description,
-        vuln.cveId ? `CVE: ${vuln.cveId}` : null,
-        `Package: ${vuln.packageName}@${vuln.installedVersion}`,
-        vuln.fixedIn ? `Fixed in: ${vuln.fixedIn}` : null,
-      ]
-        .filter(Boolean)
-        .join("\n");
+      const description = formatDependencyFindingDescription(vuln);
 
       findings.push({
         category: "dependency",

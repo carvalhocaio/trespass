@@ -16,7 +16,10 @@ import {
   type ExtractTarResult,
 } from "@trespass/github/tar";
 import { scanFileForAiSecurity } from "@trespass/scanner/ai-security";
-import { auditDependencies } from "@trespass/scanner/deps";
+import {
+  auditDependencies,
+  formatDependencyFindingDescription,
+} from "@trespass/scanner/deps";
 import { isSkippedPath, shouldScanFile } from "@trespass/scanner/file-filter";
 import { computeFindingFingerprint } from "@trespass/scanner/fingerprint";
 import { extractDependenciesFromManifests } from "@trespass/scanner/lockfiles";
@@ -469,14 +472,7 @@ async function phaseDepAudit(
       severity: vuln.severity,
       ruleId: vuln.ruleId ?? vuln.cveId ?? null,
       title: vuln.title,
-      description: [
-        vuln.description,
-        vuln.cveId ? `CVE: ${vuln.cveId}` : null,
-        `Package: ${vuln.packageName}@${vuln.installedVersion}`,
-        vuln.fixedIn ? `Fixed in: ${vuln.fixedIn}` : null,
-      ]
-        .filter(Boolean)
-        .join("\n"),
+      description: formatDependencyFindingDescription(vuln),
       file: vuln.manifestPath,
       line: null,
       snippet: null,

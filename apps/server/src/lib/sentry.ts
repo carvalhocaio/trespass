@@ -85,7 +85,7 @@ export function initSentry(): boolean {
   sentryInit({
     dsn,
     environment: env.NODE_ENV,
-    release: `trespass@${process.env.npm_package_version ?? "1.18.2"}`,
+    release: `trespass@${process.env.npm_package_version ?? "1.18.3"}`,
     // Error capture only — no tracing, no profiling.
     tracesSampleRate: 0,
     // Never attach PII (IP, headers, cookies) automatically.

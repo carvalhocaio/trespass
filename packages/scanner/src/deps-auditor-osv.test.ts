@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { auditDependencies } from "./deps-auditor";
+import {
+  auditDependencies,
+  formatDependencyFindingDescription,
+} from "./deps-auditor";
 
 const MOCK_VULN = {
   id: "GHSA-test-1234-abcd",
@@ -426,5 +429,413 @@ describe("auditDependencies", () => {
     });
     expect(findings[1]?.severity).toBe("low");
     expect(findings[2]?.severity).toBe("low");
+  });
+
+  it("filters out lower-major open-ended range false positives while keeping real matches", async () => {
+    const nuxtAdvisory = {
+      id: "GHSA-96x6-fvhx-49hg",
+      summary: "Nuxt SSR issue",
+      aliases: ["CVE-2026-128075"],
+      severity: [{ type: "CVSS_V3", score: "5.3" }],
+      affected: [
+        {
+          package: { name: "nuxt", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "4.0.0" }, { fixed: "4.6.4" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "3.0.0" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            { vulns: [nuxtAdvisory] },
+            { vulns: [nuxtAdvisory] },
+            { vulns: [nuxtAdvisory] },
+          ],
+        }),
+      })
+    );
+
+    const manifests = [
+      {
+        type: "npm" as const,
+        path: "pnpm-lock.yaml",
+        content: [
+          "packages:",
+          "  /nuxt@4.7.1:",
+          "    resolution: {}",
+          "  /nuxt@4.5.0:",
+          "    resolution: {}",
+          "  /nuxt@3.15.0:",
+          "    resolution: {}",
+        ].join("\n"),
+      },
+    ];
+
+    const findings = await auditDependencies(manifests);
+    expect(findings).toHaveLength(2);
+    expect(findings.map((f) => f.installedVersion)).toEqual([
+      "4.5.0",
+      "3.15.0",
+    ]);
+    expect(findings[0]?.fixedIn).toBe("4.6.4");
+    expect(findings[1]?.fixedIn).toBe("4.6.4");
+  });
+
+  it("selects the fixed version matching the installed major/minor branch", async () => {
+    const wsVuln = {
+      id: "GHSA-37g9-w4hg-h9qr",
+      summary: "ws DoS",
+      aliases: ["CVE-2026-140009"],
+      affected: [
+        {
+          package: { name: "ws", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "0" }, { fixed: "5.2.8" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "8.0.0" }, { fixed: "8.23.0" }],
+            },
+          ],
+        },
+      ],
+    };
+    const honoVuln = {
+      id: "GHSA-jpvv-r467-5p4w",
+      summary: "Hono node-server issue",
+      aliases: ["CVE-2026-126210"],
+      affected: [
+        {
+          package: { name: "@hono/node-server", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "2.0.0" }, { fixed: "2.1.6" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "0" }, { fixed: "1.19.18" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [{ vulns: [honoVuln] }, { vulns: [wsVuln] }],
+        }),
+      })
+    );
+
+    const manifests = [
+      {
+        type: "npm" as const,
+        path: "pnpm-lock.yaml",
+        content: [
+          "packages:",
+          "  /@hono/node-server@1.19.14:",
+          "    resolution: {}",
+          "  /ws@8.21.0:",
+          "    resolution: {}",
+        ].join("\n"),
+      },
+    ];
+
+    const findings = await auditDependencies(manifests);
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toMatchObject({
+      packageName: "@hono/node-server",
+      fixedIn: "1.19.18",
+    });
+    expect(findings[1]).toMatchObject({
+      packageName: "ws",
+      fixedIn: "8.23.0",
+    });
+  });
+
+  it("formats dependency descriptions with metadata at the top and truncates long advisories", () => {
+    const formatted = formatDependencyFindingDescription({
+      cveId: "CVE-2026-99999",
+      description: "A".repeat(10_000),
+      ecosystem: "npm",
+      fixedIn: "8.23.0",
+      installedVersion: "8.21.0",
+      manifestPath: "pnpm-lock.yaml",
+      packageName: "ws",
+      remediation: "Update ws to version 8.23.0 or later.",
+      severity: "high",
+      title: "ws DoS",
+    });
+
+    expect(formatted.length).toBeLessThanOrEqual(3500);
+    expect(
+      formatted.startsWith(
+        "Package: ws@8.21.0\nCVE: CVE-2026-99999\nFixed in: 8.23.0\n\n"
+      )
+    ).toBe(true);
+    expect(formatted).toContain("... (truncated; see full OSV advisory)");
+
+    const headerOnly = formatDependencyFindingDescription({
+      cveId: null,
+      description: "   ",
+      ecosystem: "npm",
+      fixedIn: null,
+      installedVersion: "1.0.0",
+      manifestPath: "package.json",
+      packageName: "pkg",
+      remediation: "Upgrade pkg",
+      severity: "low",
+      title: "pkg issue",
+    });
+    expect(headerOnly).toBe("Package: pkg@1.0.0");
+
+    const hugeHeader = formatDependencyFindingDescription({
+      cveId: "CVE-2026-99999",
+      description: "details",
+      ecosystem: "npm",
+      fixedIn: "1.0.1",
+      installedVersion: "1.0.0",
+      manifestPath: "package.json",
+      packageName: "p".repeat(3600),
+      remediation: "Upgrade",
+      severity: "low",
+      title: "issue",
+    });
+    expect(hugeHeader).toHaveLength(3500);
+  });
+
+  it("handles prerelease versions, last_affected, limit, explicit versions, and non-semver fallbacks", async () => {
+    const prereleaseVuln = {
+      id: "GHSA-pre-1",
+      affected: [
+        {
+          package: { name: "other-pkg", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "0" }, { fixed: "9.9.9" }],
+            },
+          ],
+        },
+        {
+          package: { name: "pre-pkg", ecosystem: "npm" },
+          versions: ["1.0.0-alpha.1"],
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "1.0.0-alpha.1" },
+                { fixed: "1.0.0-alpha.2" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "1.0.0-1" },
+                { last_affected: "1.0.0-alpha" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "2.0.0" }, { limit: "2.1.0" }],
+            },
+            {
+              type: "ECOSYSTEM",
+              events: [{ introduced: "0" }, { fixed: "99.0.0" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const nonSemverVuln = {
+      id: "GHSA-nonsemver",
+      affected: [
+        {
+          ranges: [{ type: "ECOSYSTEM", events: [{ fixed: "2.0.0" }] }],
+        },
+      ],
+    };
+
+    const sameIntroVuln = {
+      id: "GHSA-same-intro",
+      affected: [
+        {
+          package: { name: "multi-fix", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [{ introduced: "1.0.0" }, { fixed: "1.2.0" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "1.0.0" }, { fixed: "1.1.0" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "1.2.0" }, { fixed: "1.8.0" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "2.0.0" }, { fixed: "2.1.0" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const consecutiveIntroVuln = {
+      id: "GHSA-consec-intro",
+      affected: [
+        {
+          package: { name: "consec-pkg", ecosystem: "npm" },
+          ranges: [
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "0" },
+                { introduced: "1.0.0" },
+                { fixed: "1.0.1" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "2.0.0-alpha.1" },
+                { fixed: "2.0.0-alpha" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "3.0.0-alpha" }, { fixed: "3.0.0-1" }],
+            },
+            {
+              type: "SEMVER",
+              events: [{ limit: "9.0.0" }],
+            },
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "4.0.0-alpha" },
+                { fixed: "4.0.0-alpha.1" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [
+                { introduced: "4.0.0-alpha.1" },
+                { fixed: "4.0.0-alpha" },
+              ],
+            },
+            {
+              type: "SEMVER",
+              events: [{ introduced: "4.0.0" }, { fixed: "4.1.0" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const nonSemverNoFixVuln = {
+      id: "GHSA-nonsemver-nofix",
+      affected: [
+        { ranges: [{ type: "ECOSYSTEM", events: [{ introduced: "0" }] }] },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          results: [
+            { vulns: [prereleaseVuln] },
+            { vulns: [prereleaseVuln] },
+            { vulns: [prereleaseVuln] },
+            { vulns: [prereleaseVuln] },
+            { vulns: [sameIntroVuln] },
+            { vulns: [sameIntroVuln] },
+            { vulns: [sameIntroVuln] },
+            { vulns: [consecutiveIntroVuln] },
+            { vulns: [consecutiveIntroVuln] },
+            { vulns: [consecutiveIntroVuln] },
+            { vulns: [consecutiveIntroVuln] },
+            { vulns: [prereleaseVuln] },
+            { vulns: [nonSemverVuln] },
+            { vulns: [nonSemverNoFixVuln] },
+          ],
+        }),
+      })
+    );
+
+    const manifests = [
+      {
+        type: "npm" as const,
+        path: "pnpm-lock.yaml",
+        content: [
+          "packages:",
+          "  /pre-pkg@1.0.0-alpha.1:",
+          "    resolution: {}",
+          "  /pre-pkg@1.0.0-2:",
+          "    resolution: {}",
+          "  /pre-pkg@2.0.5:",
+          "    resolution: {}",
+          "  /pre-pkg@2.2.0:",
+          "    resolution: {}",
+          "  /multi-fix@1.0.5:",
+          "    resolution: {}",
+          "  /multi-fix@1.5.0:",
+          "    resolution: {}",
+          "  /multi-fix@0.9.0:",
+          "    resolution: {}",
+          "  /consec-pkg@1.0.0:",
+          "    resolution: {}",
+          "  /consec-pkg@4.0.0-alpha:",
+          "    resolution: {}",
+          "  /consec-pkg@4.0.0-alpha.0:",
+          "    resolution: {}",
+          "  /consec-pkg@4.0.0:",
+          "    resolution: {}",
+          "  /unmatched-pkg@1.0.0:",
+          "    resolution: {}",
+        ].join("\n"),
+      },
+      {
+        type: "python" as const,
+        path: "requirements.txt",
+        content: "raw-pkg==1.0\nraw-pkg-2==1.0\n",
+      },
+    ];
+
+    const findings = await auditDependencies(manifests);
+    expect(findings.length).toBeGreaterThanOrEqual(4);
+    expect(findings.find((f) => f.packageName === "multi-fix")?.fixedIn).toBe(
+      "1.1.0"
+    );
+    expect(findings.find((f) => f.packageName === "raw-pkg")?.fixedIn).toBe(
+      "2.0.0"
+    );
+    expect(
+      findings.find((f) => f.installedVersion === "2.2.0")?.fixedIn
+    ).toBeNull();
   });
 });

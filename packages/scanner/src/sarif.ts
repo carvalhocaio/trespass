@@ -204,7 +204,7 @@ export function toSarifLog(
         tool: {
           driver: {
             name: "Trespass",
-            version: options.toolVersion ?? "1.18.2",
+            version: options.toolVersion ?? "1.18.3",
             informationUri:
               options.informationUri ??
               "https://github.com/carvalhocaio/trespass",
