@@ -1140,11 +1140,7 @@ function elapsed(
                   v-if="expandedId === f.id"
                   class="px-4 pb-4 space-y-3 border-t border-border"
                 >
-                  <p
-                    class="text-sm text-muted-foreground pt-3 leading-relaxed whitespace-pre-line"
-                  >
-                    {{ f.description }}
-                  </p>
+                  <MarkdownContent :content="f.description" class="pt-3" />
 
                   <div
                     v-if="f.snippet"
@@ -1191,9 +1187,7 @@ function elapsed(
                     >
                       REMEDIATION
                     </p>
-                    <p class="text-sm text-foreground leading-relaxed">
-                      {{ f.remediation }}
-                    </p>
+                    <MarkdownContent :content="f.remediation" tone="default" />
                   </div>
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
