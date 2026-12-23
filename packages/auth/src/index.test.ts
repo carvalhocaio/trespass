@@ -68,6 +68,7 @@ interface AuthConfig {
   baseURL: string;
   database: unknown;
   emailAndPassword: { enabled: boolean };
+  rateLimit: { window: number; max: number; storage: string };
   secret: string;
   session: { cookieCache: { enabled: boolean; maxAge: number } };
   socialProviders: {
@@ -135,9 +136,18 @@ describe("auth/createAuth", () => {
     expect(config.trustedOrigins).toEqual([FAKE_ENV.CORS_ORIGIN]);
   });
 
-  it("enables email and password authentication", async () => {
+  it("disables email and password authentication", async () => {
     const config = await loadAuthConfig();
-    expect(config.emailAndPassword).toEqual({ enabled: true });
+    expect(config.emailAndPassword).toEqual({ enabled: false });
+  });
+
+  it("configures global in-memory rate limiting", async () => {
+    const config = await loadAuthConfig();
+    expect(config.rateLimit).toEqual({
+      window: 60,
+      max: 60,
+      storage: "memory",
+    });
   });
 
   it("configures the github social provider from env", async () => {
